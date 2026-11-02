@@ -55,7 +55,11 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # 安装包瘦身（2026-11-03）：pandas/pytest 在依赖图里零外部导入者
+    # （xref-*.html 核实，base.txt 亦注明 pandas「approved but unused」）；
+    # tkinter 仅被 tifffile 的函数体延迟导入（skimage 链），冻结形态永不触达；
+    # pytz 只被 pandas 引用。排除不改变任何运行路径，仅缩小 bundle。
+    excludes=["pandas", "pytz", "pytest", "tkinter", "_tkinter"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

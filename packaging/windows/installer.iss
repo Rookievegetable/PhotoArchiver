@@ -44,7 +44,12 @@ Source: "..\..\build_dist\PhotoArchiver\*"; DestDir: "{app}"; \
 #ifdef PACK_MODELS
 ; 离线模型（构建期由 scripts/download_models.py 预置到 models\）——
 ; sha256 fail-closed 已在打包前完成校验；#ifdef 在编译期开关。
+; 只随行生产子集 det_10g + w600k_r50（ADR-033 W2-1/W2-2：landmark/
+; genderage 三文件是 dead weight，allowed_modules 不加载，嵌入输出
+; 与全包逐位一致——2026-11-03 子集实测复证）；可用性校验只要求
+; 存在 *.onnx，缺失这三个文件不触发下载兜底。
 Source: "models\*"; DestDir: "{app}\models"; \
+    Excludes: "1k3d68.onnx,2d106det.onnx,genderage.onnx"; \
     Flags: recursesubdirs createallsubdirs ignoreversion
 #endif
 
