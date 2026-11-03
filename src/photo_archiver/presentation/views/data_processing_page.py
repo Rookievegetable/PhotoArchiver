@@ -19,7 +19,7 @@ from pathlib import Path
 from uuid import UUID
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QPainter
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -27,6 +27,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QStyledItemDelegate,
+    QStyle,
+    QStyleOptionViewItem,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -74,6 +77,61 @@ from photo_archiver.presentation.visual_style import (
 
 # 照片行角色数据：值 = photo_id 字符串（双击打开详情用）。
 _PHOTO_DATA_ROLE = Qt.ItemDataRole.UserRole + 1
+
+# 选中/悬停自绘配色（走品牌蓝令牌，不走系统 accent——Owner 机器系统
+# accent 为紫色，原生 Win11 选中指示条曾以系统紫上屏，与卡片语言失配）。
+_ROW_SELECTED_BG_ALPHA = 26   # ≈ pa-accent-soft 的 10% 蓝
+_ROW_HOVER_BG_ALPHA = 15
+_ROW_RADIUS = 6
+
+# PySide6 运行时 QStyle.State 存在但 stub 未标注——模块级取用一次（单点 ignore）。
+_STATE_SELECTED = QStyle.State.State_Selected  # type: ignore[attr-defined]
+_STATE_MOUSE_OVER = QStyle.State.State_MouseOver  # type: ignore[attr-defined]
+_STATE_SELECTION_MASK = ~_STATE_SELECTED & ~_STATE_MOUSE_OVER
+
+
+class _BrowseTree(QTreeWidget):
+    """只读浏览树：点击不产生持久选中/current（数据处理中心专用）.
+
+    治理记录（2026-11-04 像素取证）：Win11 原生样式对选中/current 行在行
+    左缘 branch 沟槽画**系统 accent 色圆角指示条**（Owner 机器系统 accent＝
+    紫，截图实证 (221,164,231)）；该原语在条目矩形之外，委托与 ::item QSS
+    均不可达，QProxyStyle 的 Python 重写在 PySide6 下段错误（两次实测）。
+    本树是只读浏览面——选中态本无业务用途，点击即清 current，原生指示条
+    无从谈起（fresh 无交互渲染 0 紫像素实证）。悬停反馈由委托自绘补足。
+    """
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802, ANN001
+        """Press → super 的 current 赋值 → 立即清空（同帧内无指示条可画）。"""
+        super().mousePressEvent(event)
+        self.setCurrentItem(None)  # type: ignore[call-overload]  # PySide6 运行时接受 None
+
+
+class _TreeSelectionDelegate(QStyledItemDelegate):
+    """树行悬停/选中态自绘（品牌蓝圆角底），与卡片语言一致.
+
+    选中分支为防御性保留（:class:`_BrowseTree` 已令选中态不可达）；悬停
+    反馈是本委托的实际职责——原生树无行级 hover 反馈，卡片化语言需要它。
+    """
+
+    def paint(self, painter: QPainter, option, index) -> None:  # noqa: ANN001
+        """Paint our own row background, then the content without native states."""
+        state = option.state
+        selected = bool(state & _STATE_SELECTED)
+        hovered = bool(state & _STATE_MOUSE_OVER)
+        if selected or hovered:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            alpha = _ROW_SELECTED_BG_ALPHA if selected else _ROW_HOVER_BG_ALPHA
+            painter.setBrush(QColor(37, 99, 235, alpha))
+            painter.drawRoundedRect(option.rect.adjusted(2, 1, -2, -1), _ROW_RADIUS, _ROW_RADIUS)
+            painter.restore()
+            stripped = QStyleOptionViewItem(option)
+            # 仅清选中/悬停（原生指示条与高亮的来源）；State_Active 等保留。
+            stripped.state = state & _STATE_SELECTION_MASK
+            option = stripped
+        super().paint(painter, option, index)
 
 
 class DataProcessingPage(QWidget):
@@ -140,12 +198,17 @@ class DataProcessingPage(QWidget):
         toolbar_layout.addWidget(self._export_button)
         layout.addWidget(toolbar)
 
-        self._tree = QTreeWidget(self)
+        self._tree = _BrowseTree(self)
         self._tree.setColumnCount(2)
         self._tree.setHeaderLabels([DATA_CENTER_COLUMN_NAME, DATA_CENTER_COLUMN_DATE])
         self._tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self._tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self._tree.setRootIsDecorated(True)
+        # 只读浏览树（点击即清 current，类注释有案）+ 悬停自绘委托 +
+        # NoFocus（0dadd03 三列表同先例）——原生系统紫指示条/焦点框全灭。
+        self._tree.setSelectionMode(_BrowseTree.SelectionMode.NoSelection)
+        self._tree.setItemDelegate(_TreeSelectionDelegate(self._tree))
+        self._tree.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._tree.itemDoubleClicked.connect(self._on_item_double_clicked)
         layout.addWidget(self._tree, 1)
 

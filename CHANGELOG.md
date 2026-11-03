@@ -8,6 +8,15 @@ Commit-level history lives in git — this file is the user-facing digest.
 
 ## [Unreleased]
 
+### Fixed
+
+- **数据处理中心树行左侧出现系统色竖条（实机截图取证）**：Win11 原生样式对
+  选中/current 行在行左缘 branch 沟槽绘制**系统 accent 色**圆角指示条（Owner
+  机器系统 accent 为紫色）——该位置在条目矩形之外，委托与 ::item QSS 均不可
+  达。治理：树改为只读浏览语义（点击即清 current、NoSelection、NoFocus），
+  原生指示条无从谈起（无交互渲染 0 紫像素实证）；行悬停反馈由委托自绘品牌
+  蓝圆角底补足。
+
 ### Removed
 
 - **审核中心页面与审批队列（2.9.16，Owner 裁决：批量确认已覆盖其职责）**：
