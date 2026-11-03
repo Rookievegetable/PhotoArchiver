@@ -624,6 +624,29 @@ QListWidget#CardList::item:selected {
     color: ${pa-text-primary};
     outline: none;
 }
+QListWidget#GroupGrid {
+    background: transparent;
+    border: none;
+}
+QListWidget#GroupGrid::item {
+    /* 数据处理中心分组卡片（2.9.16 二轮：两级浏览的组卡面）。 */
+    background-color: ${pa-bg-surface};
+    border: 1px solid ${pa-border};
+    border-radius: 8px;
+    color: ${pa-text-primary};
+    outline: none;
+}
+QListWidget#GroupGrid::item:hover {
+    border: 1px solid ${pa-accent};
+}
+QListWidget#GroupGrid::item:selected {
+    /* 选中即下钻（打开该组）——软蓝底标记"当前打开的组"；品牌蓝而非
+       palette(Highlight)：Owner 机器系统 accent 为紫（取证在案）。 */
+    background-color: ${pa-accent-soft};
+    border: 1px solid ${pa-accent};
+    color: ${pa-text-primary};
+    outline: none;
+}
 QComboBox, QDateTimeEdit {
     background-color: ${pa-bg-surface};
     border: 1px solid ${pa-border};

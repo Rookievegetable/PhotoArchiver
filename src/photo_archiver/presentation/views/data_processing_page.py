@@ -1,58 +1,62 @@
-"""数据处理中心常驻页（2026-11-03，替代原审核中心页）。
+"""数据处理中心常驻页（2026-11-03，替代原审核中心页）.
 
-Owner 裁决：审核队列整体移除（批量确认已覆盖其职责），本页承载"数据
-出口"职责——人工终审通过（最新决策行 status=confirmed）的簇以**树形
-文件夹**列出（簇=文件夹节点、照片=子行），并提供**按簇导出**：每个簇
-复制为一个文件夹（照片复制不移动、重名跳过），与页面所见即所得。
+Owner 裁决与演进：审核队列整体移除（批量确认已覆盖其职责）；已人工终审
+通过（最新决策行 status=confirmed）的簇承载"数据出口"职责。展示形式
+2.9.16 二轮裁决（Owner 2026-11-04）：**两级浏览**——进入页面只见分组
+（文件夹卡片墙），点击分组进入组内照片缩略图墙，点击缩略图看高清详情
+（复用照片库 PhotoWall 管线：PhotoListModel + PhotoThumbnailDelegate +
+PhotoDetailDialog）。导出＝按簇复制到所选目录（照片复制不移动、重名跳过），
+始终作用于当前代际全部簇。
 
 布局契约::
 
     [📁 图标] 数据处理中心
              副标题（簇数/照片数统计）
     [聚类代际 ▾]                      [导出全部簇（N 张）]
-    QTreeWidget：簇文件夹 → 照片行（双击照片开大图）
-    [空态卡片：尚无已终审簇 → 引导去人员与分组]
+    QStackedWidget:
+      0 分组视图：QListWidget#GroupGrid 文件夹卡片（图标+簇NN 人名+N 张）
+      1 照片视图：[‹ 返回分组] [组名 · N 张] + QListView#PhotoWall 缩略图墙
+      2 空态卡片：尚无已终审簇 → 引导去人员与分组
 """
 
-from datetime import datetime
-from pathlib import Path
 from uuid import UUID
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QListView,
     QMessageBox,
     QPushButton,
-    QStyledItemDelegate,
-    QStyle,
-    QStyleOptionViewItem,
-    QTreeWidget,
-    QTreeWidgetItem,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from photo_archiver.application.dtos.cluster_results import (
-    ApprovedClusterPhoto,
     ApprovedClusterView,
 )
 from photo_archiver.application.services.cluster_folder_export_service import (
     FolderExportResult,
 )
+from photo_archiver.domain import Photo
 from photo_archiver.presentation import visual_style
 from photo_archiver.presentation.controllers.data_center_controller import (
     DataCenterController,
 )
+from photo_archiver.presentation.controllers.photo_list_controller import (
+    PhotoListController,
+)
 from photo_archiver.presentation.ui_text import (
     CLUSTER_PAGE_RUN_ENTRY,
-    DATA_CENTER_CLUSTER_NODE,
-    DATA_CENTER_CLUSTER_NODE_UNNAMED,
-    DATA_CENTER_COLUMN_DATE,
-    DATA_CENTER_COLUMN_NAME,
+    DATA_CENTER_BACK_BUTTON,
+    DATA_CENTER_CLUSTER_EMPTY,
+    DATA_CENTER_CLUSTER_NAME,
+    DATA_CENTER_CLUSTER_NAME_UNNAMED,
+    DATA_CENTER_CLUSTER_PHOTOS,
     DATA_CENTER_EMPTY_TEXT,
     DATA_CENTER_EXPORT_BUTTON,
     DATA_CENTER_EXPORT_BUTTON_COUNTED,
@@ -62,10 +66,19 @@ from photo_archiver.presentation.ui_text import (
     DATA_CENTER_RUN_NONE,
     DATA_CENTER_SUBTITLE,
     DATA_CENTER_TITLE,
-    STATUS_BADGE_APPROVED,
     cluster_run_status_label,
 )
+from photo_archiver.presentation.views.photo_list_delegate import (
+    PhotoThumbnailDelegate,
+)
+from photo_archiver.presentation.views.photo_list_model import (
+    PHOTO_ID_ROLE,
+    STATUS_BADGE_ROLE,
+    THUMBNAIL_ROLE,
+    PhotoListModel,
+)
 from photo_archiver.presentation.visual_style import (
+    ROLE_SECONDARY,
     ROLE_SUCCESS,
     assign_label_icon,
     assign_role,
@@ -75,67 +88,16 @@ from photo_archiver.presentation.visual_style import (
     token,
 )
 
-# 照片行角色数据：值 = photo_id 字符串（双击打开详情用）。
-_PHOTO_DATA_ROLE = Qt.ItemDataRole.UserRole + 1
+# 组卡角色数据：值 = ApprovedClusterView 在 self._clusters 中的行号。
+_GROUP_ROW_ROLE = Qt.ItemDataRole.UserRole + 1
 
-# 选中/悬停自绘配色（走品牌蓝令牌，不走系统 accent——Owner 机器系统
-# accent 为紫色，原生 Win11 选中指示条曾以系统紫上屏，与卡片语言失配）。
-_ROW_SELECTED_BG_ALPHA = 26   # ≈ pa-accent-soft 的 10% 蓝
-_ROW_HOVER_BG_ALPHA = 15
-_ROW_RADIUS = 6
-
-# PySide6 运行时 QStyle.State 存在但 stub 未标注——模块级取用一次（单点 ignore）。
-_STATE_SELECTED = QStyle.State.State_Selected  # type: ignore[attr-defined]
-_STATE_MOUSE_OVER = QStyle.State.State_MouseOver  # type: ignore[attr-defined]
-_STATE_SELECTION_MASK = ~_STATE_SELECTED & ~_STATE_MOUSE_OVER
-
-
-class _BrowseTree(QTreeWidget):
-    """只读浏览树：点击不产生持久选中/current（数据处理中心专用）.
-
-    治理记录（2026-11-04 像素取证）：Win11 原生样式对选中/current 行在行
-    左缘 branch 沟槽画**系统 accent 色圆角指示条**（Owner 机器系统 accent＝
-    紫，截图实证 (221,164,231)）；该原语在条目矩形之外，委托与 ::item QSS
-    均不可达，QProxyStyle 的 Python 重写在 PySide6 下段错误（两次实测）。
-    本树是只读浏览面——选中态本无业务用途，点击即清 current，原生指示条
-    无从谈起（fresh 无交互渲染 0 紫像素实证）。悬停反馈由委托自绘补足。
-    """
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802, ANN001
-        """Press → super 的 current 赋值 → 立即清空（同帧内无指示条可画）。"""
-        super().mousePressEvent(event)
-        self.setCurrentItem(None)  # type: ignore[call-overload]  # PySide6 运行时接受 None
-
-
-class _TreeSelectionDelegate(QStyledItemDelegate):
-    """树行悬停/选中态自绘（品牌蓝圆角底），与卡片语言一致.
-
-    选中分支为防御性保留（:class:`_BrowseTree` 已令选中态不可达）；悬停
-    反馈是本委托的实际职责——原生树无行级 hover 反馈，卡片化语言需要它。
-    """
-
-    def paint(self, painter: QPainter, option, index) -> None:  # noqa: ANN001
-        """Paint our own row background, then the content without native states."""
-        state = option.state
-        selected = bool(state & _STATE_SELECTED)
-        hovered = bool(state & _STATE_MOUSE_OVER)
-        if selected or hovered:
-            painter.save()
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(Qt.PenStyle.NoPen)
-            alpha = _ROW_SELECTED_BG_ALPHA if selected else _ROW_HOVER_BG_ALPHA
-            painter.setBrush(QColor(37, 99, 235, alpha))
-            painter.drawRoundedRect(option.rect.adjusted(2, 1, -2, -1), _ROW_RADIUS, _ROW_RADIUS)
-            painter.restore()
-            stripped = QStyleOptionViewItem(option)
-            # 仅清选中/悬停（原生指示条与高亮的来源）；State_Active 等保留。
-            stripped.state = state & _STATE_SELECTION_MASK
-            option = stripped
-        super().paint(painter, option, index)
+# 分组卡片网格与照片墙的几何（照片墙与主窗口照片库同一单元格尺寸）。
+_GROUP_GRID_CELL = QSize(212, 132)
+_WALL_CELL = QSize(184, 202)
 
 
 class DataProcessingPage(QWidget):
-    """Tree of human-confirmed clusters with per-cluster folder export."""
+    """Two-level browser of human-confirmed clusters with per-cluster export."""
 
     #: 用户点击导出按钮且当前代际存在已终审簇（窗口槽负责目录选择与提交）。
     export_requested = Signal()
@@ -143,19 +105,38 @@ class DataProcessingPage(QWidget):
     def __init__(
         self,
         controller: DataCenterController,
+        photo_list_controller: PhotoListController | None = None,
         parent: QWidget | None = None,
     ) -> None:
-        """Initialize the page with its read/export controller."""
+        """Initialize the page with its read/export controller.
+
+        Args:
+            controller: approved-cluster reads + folder-export submission.
+            photo_list_controller: shared PhotoListController（缩略图管线复用
+                ——``thumbnail_loaded`` 信号与 ``status_badges``/``load_thumbnail``
+                能力）；``None`` 时缩略图/角标静默缺席（最小测试上下文），
+                墙面退化为文件名列表，绝不因缺源而不可用。
+        """
         super().__init__(parent)
         self._controller = controller
+        self._photo_services = photo_list_controller
         self._clusters: list[ApprovedClusterView] = []
+        self._current_cluster: ApprovedClusterView | None = None
+        self._photos_by_id: dict[UUID, Photo] = {}
         self._busy = False
+        self._wall_model = PhotoListModel(parent=self)
         self._build_ui()
+        if self._photo_services is not None:
+            # 缩略图管线：后台加载完成后仅刷新本墙面的对应格（photo_id 寻址，
+            # 与主窗口照片墙的多连接共存安全）。
+            self._photo_services.thumbnail_loaded.connect(
+                self._wall_model.set_thumbnail,
+            )
 
     # ---- UI construction ----
 
     def _build_ui(self) -> None:
-        """Lay out the header, generation/export toolbar, and cluster tree."""
+        """Lay out the header, generation/export toolbar, and two-level views."""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(12)
@@ -198,29 +179,83 @@ class DataProcessingPage(QWidget):
         toolbar_layout.addWidget(self._export_button)
         layout.addWidget(toolbar)
 
-        self._tree = _BrowseTree(self)
-        self._tree.setColumnCount(2)
-        self._tree.setHeaderLabels([DATA_CENTER_COLUMN_NAME, DATA_CENTER_COLUMN_DATE])
-        self._tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self._tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self._tree.setRootIsDecorated(True)
-        # 只读浏览树（点击即清 current，类注释有案）+ 悬停自绘委托 +
-        # NoFocus（0dadd03 三列表同先例）——原生系统紫指示条/焦点框全灭。
-        self._tree.setSelectionMode(_BrowseTree.SelectionMode.NoSelection)
-        self._tree.setItemDelegate(_TreeSelectionDelegate(self._tree))
-        self._tree.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._tree.itemDoubleClicked.connect(self._on_item_double_clicked)
-        layout.addWidget(self._tree, 1)
+        self._views = QStackedWidget(self)
+        self._views.addWidget(self._build_groups_view())  # index 0: 分组视图
+        self._views.addWidget(self._build_photos_view())  # index 1: 照片视图
+        self._views.addWidget(self._build_empty_view())  # index 2: 全局空态
+        layout.addWidget(self._views, 1)
 
-        self._empty = QWidget(self)
-        style_empty_state_card(self._empty)
-        empty_layout = QVBoxLayout(self._empty)
-        empty_label = QLabel(DATA_CENTER_EMPTY_TEXT, self._empty)
+    def _build_groups_view(self) -> QWidget:
+        """Build the folder-card grid（进入页面默认视图，只展示分组）."""
+        self._group_list = QListWidget(self)
+        self._group_list.setObjectName("GroupGrid")
+        self._group_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self._group_list.setFlow(QListWidget.Flow.LeftToRight)
+        self._group_list.setWrapping(True)
+        self._group_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self._group_list.setUniformItemSizes(True)
+        self._group_list.setGridSize(_GROUP_GRID_CELL)
+        self._group_list.setSpacing(12)
+        self._group_list.setIconSize(QSize(36, 36))
+        self._group_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._group_list.itemClicked.connect(self._on_group_clicked)
+        return self._group_list
+
+    def _build_photos_view(self) -> QWidget:
+        """Build the per-cluster thumbnail wall（点分组进入）."""
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        back_row = QHBoxLayout()
+        self._back_button = QPushButton(DATA_CENTER_BACK_BUTTON, page)
+        self._back_button.clicked.connect(self._show_groups)
+        assign_role(self._back_button, ROLE_SECONDARY)
+        back_row.addWidget(self._back_button)
+        self._cluster_title = QLabel("", page)
+        back_row.addSpacing(8)
+        back_row.addWidget(self._cluster_title)
+        back_row.addStretch()
+        layout.addLayout(back_row)
+
+        self._wall = QListView(page)
+        self._wall.setObjectName("PhotoWall")  # 与照片库同一墙面 QSS
+        self._wall.setModel(self._wall_model)
+        self._wall.setViewMode(QListView.ViewMode.IconMode)
+        self._wall.setFlow(QListView.Flow.LeftToRight)
+        self._wall.setWrapping(True)
+        self._wall.setResizeMode(QListView.ResizeMode.Adjust)
+        self._wall.setUniformItemSizes(True)
+        self._wall.setGridSize(_WALL_CELL)
+        self._wall.setSpacing(8)
+        self._wall.setItemDelegate(PhotoThumbnailDelegate(self._wall))
+        self._wall.setMouseTracking(True)
+        self._wall.doubleClicked.connect(self._on_photo_double_clicked)
+
+        self._wall_stack = QStackedWidget(page)
+        self._wall_stack.addWidget(self._wall)  # index 0: 缩略图墙
+        cluster_empty = QWidget(page)
+        style_empty_state_card(cluster_empty)
+        empty_layout = QVBoxLayout(cluster_empty)
+        empty_label = QLabel(DATA_CENTER_CLUSTER_EMPTY, cluster_empty)
         empty_label.setWordWrap(True)
         empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(empty_label)
-        layout.addWidget(self._empty)
-        self._empty.setVisible(False)
+        self._wall_stack.addWidget(cluster_empty)  # index 1: 该簇无照片
+        layout.addWidget(self._wall_stack, 1)
+        return page
+
+    def _build_empty_view(self) -> QWidget:
+        """Build the generation-empty state（无已终审簇）."""
+        empty = QWidget(self)
+        style_empty_state_card(empty)
+        empty_layout = QVBoxLayout(empty)
+        empty_label = QLabel(DATA_CENTER_EMPTY_TEXT, empty)
+        empty_label.setWordWrap(True)
+        empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addWidget(empty_label)
+        return empty
 
     # ---- Public protocol (window wiring) ----
 
@@ -256,7 +291,7 @@ class DataProcessingPage(QWidget):
             + ("…" if len(result.errors) > 5 else ""),
         )
 
-    # ---- Internals ----
+    # ---- Internals: generation / cluster loading ----
 
     def _reload_runs(self) -> None:
         """Fill the generation combo (newest first), defaulting to the latest."""
@@ -292,65 +327,53 @@ class DataProcessingPage(QWidget):
             self._clusters = []
         else:
             self._clusters = self._controller.list_approved_clusters(run_id)
-        self._rebuild_tree()
+        self._rebuild_group_cards()
 
-    def _rebuild_tree(self) -> None:
-        """Render folder nodes per approved cluster, photo rows beneath."""
-        self._tree.clear()
+    def _rebuild_group_cards(self) -> None:
+        """Render one folder card per approved cluster（不展示照片）."""
+        self._group_list.clear()
         has_content = bool(self._clusters)
-        self._tree.setVisible(has_content)
-        self._empty.setVisible(not has_content)
         total_photos = 0
-        for cluster in self._clusters:
+        for row, cluster in enumerate(self._clusters):
             total_photos += cluster.photo_count
-            folder_node = QTreeWidgetItem(
-                [self._cluster_node_text(cluster), ""],
+            item = QListWidgetItem(
+                visual_style.fluent_icon("folder"),
+                self._cluster_card_text(cluster),
             )
-            folder_node.setIcon(0, visual_style.fluent_icon("folder"))
-            for photo in cluster.photos:
-                photo_node = QTreeWidgetItem(folder_node, self._photo_row(photo))
-                photo_node.setIcon(0, visual_style.fluent_icon("photo"))
-                photo_node.setData(0, _PHOTO_DATA_ROLE, str(photo.photo_id))
-                photo_node.setForeground(
-                    1, QBrush(QColor(visual_style.token("pa-text-secondary"))),
-                )
-            self._tree.addTopLevelItem(folder_node)
-        if has_content:
-            self._tree.expandAll()
-        self._subtitle.setText(self._subtitle_text(len(self._clusters), total_photos))
+            item.setData(_GROUP_ROW_ROLE, row)
+            item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+            item.setToolTip(self._cluster_card_text(cluster).replace("\n", " "))
+            self._group_list.addItem(item)
+        self._subtitle.setText(DATA_CENTER_SUBTITLE.format(
+            cluster_count=len(self._clusters), photo_count=total_photos,
+        ))
         self._export_button.setEnabled(
             not self._busy and bool(self._clusters) and total_photos > 0,
         )
         self._export_button.setText(self._export_button_text(total_photos))
+        self._views.setCurrentIndex(2 if not has_content else 0)
 
     @staticmethod
-    def _cluster_node_text(cluster: ApprovedClusterView) -> str:
-        """Return the folder node label（簇NN 人名（N 张））."""
-        if cluster.person_name:
-            return DATA_CENTER_CLUSTER_NODE.format(
-                ordinal=cluster.ordinal, person=cluster.person_name,
-                count=cluster.photo_count,
-            )
-        return DATA_CENTER_CLUSTER_NODE_UNNAMED.format(
-            ordinal=cluster.ordinal, count=cluster.photo_count,
+    def _cluster_card_text(cluster: ApprovedClusterView) -> str:
+        """Return the folder card text（簇NN\\n人名\\nN 张照片）."""
+        name = DATA_CENTER_CLUSTER_NAME.format(
+            ordinal=cluster.ordinal,
+            person=cluster.person_name if cluster.person_name else "",
+        ) if cluster.person_name else DATA_CENTER_CLUSTER_NAME_UNNAMED.format(
+            ordinal=cluster.ordinal,
         )
+        return f"{name}\n{DATA_CENTER_CLUSTER_PHOTOS.format(count=cluster.photo_count)}"
 
     @staticmethod
-    def _photo_row(photo: ApprovedClusterPhoto) -> list[str]:
-        """Return the two-column texts of one photo row."""
-        name = Path(photo.path).name if photo.path else f"（快照缺失 {photo.photo_id}）"
-        captured = (
-            photo.captured_at.strftime("%Y-%m-%d")
-            if isinstance(photo.captured_at, datetime) else ""
+    def _cluster_title_text(cluster: ApprovedClusterView) -> str:
+        """Return the photos-view header（簇NN 人名 · N 张）."""
+        name = DATA_CENTER_CLUSTER_NAME.format(
+            ordinal=cluster.ordinal,
+            person=cluster.person_name if cluster.person_name else "",
+        ) if cluster.person_name else DATA_CENTER_CLUSTER_NAME_UNNAMED.format(
+            ordinal=cluster.ordinal,
         )
-        return [name, captured]
-
-    @staticmethod
-    def _subtitle_text(cluster_count: int, photo_count: int) -> str:
-        """Return the header statistics line."""
-        return DATA_CENTER_SUBTITLE.format(
-            cluster_count=cluster_count, photo_count=photo_count,
-        )
+        return f"{name} · {DATA_CENTER_CLUSTER_PHOTOS.format(count=cluster.photo_count)}"
 
     @staticmethod
     def _export_button_text(photo_count: int) -> str:
@@ -358,6 +381,61 @@ class DataProcessingPage(QWidget):
         if photo_count <= 0:
             return DATA_CENTER_EXPORT_BUTTON
         return DATA_CENTER_EXPORT_BUTTON_COUNTED.format(count=photo_count)
+
+    # ---- Internals: two-level navigation ----
+
+    def _show_groups(self) -> None:
+        """Back to the folder-card grid."""
+        self._views.setCurrentIndex(0 if self._clusters else 2)
+
+    def _on_group_clicked(self, item: QListWidgetItem) -> None:
+        """Open the clicked cluster's thumbnail wall."""
+        row = item.data(_GROUP_ROW_ROLE)
+        if not isinstance(row, int) or not (0 <= row < len(self._clusters)):
+            return
+        cluster = self._clusters[row]
+        self._current_cluster = cluster
+        self._cluster_title.setText(self._cluster_title_text(cluster))
+        photos: list[Photo] = []
+        photo_ids: list[UUID] = []
+        for approved in cluster.photos:
+            photo = self._controller.photo_for(approved.photo_id)
+            if photo is None or photo.id is None:
+                continue
+            photos.append(photo)
+            photo_ids.append(photo.id)
+        self._photos_by_id = dict(zip(photo_ids, photos))
+        self._wall_model.load_photos(photos)
+        if self._photo_services is not None:
+            if photo_ids:
+                self._wall_model.set_status_badges(
+                    self._photo_services.status_badges(photo_ids),
+                )
+            for photo_id, photo in zip(photo_ids, photos):
+                self._photo_services.load_thumbnail(photo_id, photo.path.raw_path)
+        self._wall_stack.setCurrentIndex(0 if photos else 1)
+        self._views.setCurrentIndex(1)
+
+    def _on_photo_double_clicked(self, index) -> None:  # noqa: ANN001
+        """Open the read-only detail dialog（高清加载在对话框内按需进行）."""
+        if not hasattr(index, "data"):
+            return
+        photo_id = index.data(PHOTO_ID_ROLE)
+        photo = self._photos_by_id.get(photo_id) if isinstance(photo_id, UUID) else None
+        if photo is None:
+            return
+        from photo_archiver.presentation.views.photo_detail_dialog import (
+            PhotoDetailDialog,  # 局部导入避免窗口↔页面循环依赖
+        )
+
+        PhotoDetailDialog(
+            photo,
+            badge=index.data(STATUS_BADGE_ROLE),
+            thumbnail_path=index.data(THUMBNAIL_ROLE),
+            parent=self.window(),
+        ).exec()
+
+    # ---- Internals: toolbar ----
 
     def _on_run_changed(self, _index: int) -> None:
         """Switch generations on combo change（无代际时保持空态）."""
@@ -368,26 +446,3 @@ class DataProcessingPage(QWidget):
         if self._busy or not self._clusters:
             return
         self.export_requested.emit()
-
-    def _on_item_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
-        """Open the read-only detail dialog for a double-clicked photo row."""
-        raw = item.data(0, _PHOTO_DATA_ROLE)
-        if not isinstance(raw, str):
-            return  # 文件夹节点无照片数据
-        try:
-            photo_id = UUID(raw)
-        except ValueError:  # pragma: no cover - 行数据恒为合法 UUID 字符串
-            return
-        photo = self._controller.photo_for(photo_id)
-        if photo is None:
-            return
-        from photo_archiver.presentation.views.photo_detail_dialog import (
-            PhotoDetailDialog,  # 局部导入避免窗口↔页面循环依赖
-        )
-
-        PhotoDetailDialog(
-            photo,
-            badge=STATUS_BADGE_APPROVED,
-            thumbnail_path=None,
-            parent=self.window(),
-        ).exec()

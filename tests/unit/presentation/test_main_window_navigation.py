@@ -254,17 +254,25 @@ def test_data_processing_nav_renders_confirmed_cluster_over_real_controller(nav)
     根因＝_run_label 误用 RecognitionRun 的 face_count（FaceClusterRun 是
     member_count）——进入页面即 AttributeError，setCurrentIndex 被拦，导航
     高亮与可见页面失配。本测试用真实控制器 + 真实仓储播种一条已终审代际，
-    断言：页面完成切换且树渲染出簇文件夹。
+    断言两级浏览全链：默认分组卡视图（1 张卡）→ 点卡进组内缩略图墙
+    （1 张照片）→ 返回分组。
     """
     window = nav.window
     _seed_confirmed_generation(window._context)
     window._nav_list.setCurrentRow(3)
     assert window._pages.currentIndex() == 3  # 切页不被刷新失败拦截
     assert window._nav_list.currentRow() == 3
-    tree = window._data_processing_page._tree
-    assert tree.topLevelItemCount() == 1
-    assert "簇03" in tree.topLevelItem(0).text(0)
-    assert tree.topLevelItem(0).childCount() == 1
+    page = window._data_processing_page
+    assert page._views.currentIndex() == 0  # 默认分组视图（不展示照片）
+    assert page._group_list.count() == 1
+    assert page._wall_model.rowCount() == 0
+
+    page._on_group_clicked(page._group_list.item(0))
+    assert page._views.currentIndex() == 1  # 组内缩略图墙
+    assert page._wall_model.rowCount() == 1
+
+    page._back_button.click()
+    assert page._views.currentIndex() == 0
 
 
 def test_settings_nav_opens_dialog_and_snaps_back(nav, monkeypatch) -> None:

@@ -548,9 +548,11 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(self._build_photo_library_page())  # index 1: 照片库
         self._pages.addWidget(self._build_people_page())  # index 2: 人员与分组
         # 2.9.16（Owner 2026-11-03 裁决）：审核中心退役（审批队列整体移除），
-        # 页面更换为数据处理中心——已终审簇树形文件夹 + 按簇导出。
+        # 页面更换为数据处理中心——已终审簇两级浏览（分组卡→组内缩略图墙）
+        # + 按簇导出；缩略图管线复用照片库 PhotoListController。
         self._data_processing_page = DataProcessingPage(
             self._data_center_controller,
+            self._photo_list_controller,
             self,
         )
         self._data_processing_page.export_requested.connect(

@@ -8,6 +8,14 @@ Commit-level history lives in git — this file is the user-facing digest.
 
 ## [Unreleased]
 
+### Changed
+
+- **数据处理中心展示形式二轮（Owner 2026-11-04）：树形改为两级浏览**——进入
+  页面只展示分组（文件夹卡片墙，不含照片）；点击分组进入组内**照片缩略图
+  墙**（复用照片库 PhotoWall 管线：PhotoListModel + PhotoThumbnailDelegate
+  + 缩略图缓存 + 状态角标）；点击缩略图打开详情对话框看高清（按需加载）。
+  导出语义不变（当前代际全部簇）。
+
 ### Fixed
 
 - **数据处理中心树行左侧出现系统色竖条（实机截图取证）**：Win11 原生样式对

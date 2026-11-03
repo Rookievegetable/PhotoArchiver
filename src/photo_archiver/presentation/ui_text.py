@@ -355,10 +355,12 @@ DATA_CENTER_EMPTY_TEXT = (
     "尚无人工终审通过的簇。\n在「人员与分组」页完成配对终审（确认/指派人员）后，"
     "这里会按文件夹列出可导出的簇。"
 )
-DATA_CENTER_CLUSTER_NODE = "簇{ordinal:02d} {person}（{count} 张）"
-DATA_CENTER_CLUSTER_NODE_UNNAMED = "簇{ordinal:02d}（{count} 张）"
-DATA_CENTER_COLUMN_NAME = "名称"
-DATA_CENTER_COLUMN_DATE = "拍摄日期"
+# 两级浏览（Owner 2026-11-04：先分组后照片；点缩略图看高清）。
+DATA_CENTER_CLUSTER_NAME = "簇{ordinal:02d} {person}"
+DATA_CENTER_CLUSTER_NAME_UNNAMED = "簇{ordinal:02d}"
+DATA_CENTER_CLUSTER_PHOTOS = "{count} 张照片"
+DATA_CENTER_BACK_BUTTON = "‹ 返回分组"
+DATA_CENTER_CLUSTER_EMPTY = "该簇没有可展示的照片。"
 DATA_CENTER_EXPORT_PICK_TITLE = "选择导出目录"
 DATA_CENTER_EXPORT_SUMMARY_TITLE = "簇导出结果"
 DATA_CENTER_EXPORT_SUMMARY = "簇导出完成：成功 {exported} 张，跳过 {skipped} 张，失败 {failed} 张。"
