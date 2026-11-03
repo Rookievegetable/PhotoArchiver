@@ -2,6 +2,9 @@
 
 from photo_archiver.presentation.controllers.archive_controller import ArchiveController
 from photo_archiver.presentation.controllers.cluster_faces_controller import ClusterFacesController
+from photo_archiver.presentation.controllers.data_center_controller import (
+    DataCenterController,
+)
 from photo_archiver.presentation.controllers.detect_duplicates_controller import (
     DetectDuplicatesController,
 )
@@ -12,20 +15,19 @@ from photo_archiver.presentation.controllers.photo_list_controller import PhotoL
 from photo_archiver.presentation.controllers.recognition_run_controller import (
     RecognitionRunController,
 )
-from photo_archiver.presentation.controllers.review_controller import ReviewController
 from photo_archiver.presentation.controllers.scan_controller import ScanController
 from photo_archiver.presentation.controllers.settings_controller import SettingsController
 
 __all__ = [
     "ArchiveController",
     "ClusterFacesController",
+    "DataCenterController",
     "DetectDuplicatesController",
     "ExportController",
     "ImportPeopleController",
     "MatchPersonsController",
     "PhotoListController",
     "RecognitionRunController",
-    "ReviewController",
     "ScanController",
     "SettingsController",
 ]

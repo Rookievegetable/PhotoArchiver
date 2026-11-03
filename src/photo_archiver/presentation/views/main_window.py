@@ -1,15 +1,15 @@
 """Main application window — Batch 3 flow-driven workbench.
 
-Layout: left navigation (overview / photo library / review center /
-data tools / settings) beside a QStackedWidget of reusable pages; a
-window-level toolbar keeps the five frequent primary actions visible on
+Layout: left navigation (overview / photo library / data processing
+center / data tools / settings) beside a QStackedWidget of reusable
+pages; a window-level plugin toolbar keeps plugin actions visible on
 every page, and the status bar keeps the task panel (progress, message,
 cancel) permanently visible. Maintenance entries (export, duplicate
 detection, person deletion) live on the data-tools page; settings is a
 navigation entry.
 
 每个页面动作接对应 controller，长耗时走 QtWorkerExecutor，短耗时
-（review approve/reject、archive preview）同步调。所有动作经
+（已终审簇查询、archive preview）同步调。所有动作经
 TaskCoordinator 全局准入（Batch 1）。
 """
 
@@ -52,6 +52,9 @@ if TYPE_CHECKING:
     from photo_archiver.app.context import ApplicationContext
 from photo_archiver.application.dtos.export import ExportScope
 from photo_archiver.application.dtos.plugin_action_result import ActionResult
+from photo_archiver.application.services.cluster_folder_export_service import (
+    FolderExportResult,
+)
 from photo_archiver.application.dtos.scan_and_register_photos import (
     ScanRegisterAnalyzeResult,
 )
@@ -89,7 +92,6 @@ from photo_archiver.presentation.ui_text import (
     ACTION_EXPORT_DATA,
     ACTION_IMPORT_PEOPLE,
     ACTION_REANALYZE_ALL,
-    ACTION_REVIEW_PENDING,
     ACTION_SCAN_FOLDER,
     ACTION_SETTINGS,
     ARCHIVE_DIALOG_TITLE,
@@ -128,7 +130,6 @@ from photo_archiver.presentation.ui_text import (
     STATUS_MATCH_SUMMARY,
     STATUS_MATCH_UNAVAILABLE,
     STATUS_MATCH_UNREADABLE,
-    STATUS_PENDING_REVIEW_COUNT,
     STATUS_READY,
     STATUS_CLUSTER_SUMMARY,
     STATUS_RUN_SCOPE_SUMMARY,
@@ -188,7 +189,7 @@ from photo_archiver.presentation.views.cluster_range_dialog import ClusterRangeD
 from photo_archiver.presentation.views.photo_list_model import (
     PHOTO_ID_ROLE, PhotoListModel, STATUS_BADGE_ROLE, THUMBNAIL_ROLE,
 )
-from photo_archiver.presentation.views.review_center_page import ReviewCenterPage
+from photo_archiver.presentation.views.data_processing_page import DataProcessingPage
 from photo_archiver.presentation.views.settings_dialog import SettingsDialog
 from photo_archiver.plugins import PluginRegistry
 from photo_archiver.workers import ConfirmImportTask, QtWorkerRunnable
@@ -206,20 +207,21 @@ DEFAULT_WINDOW_HEIGHT = 800
 _PROGRESS_RESOLUTION = 100
 
 # 导航行 ↔ 页面映射（Owner 2026-10-30：导航栏 照片库/人员与分组 位置调换）：
-# 导航行 0 概览 / 1 人员与分组 / 2 照片库 / 3 审核中心 / 4 数据工具；
-# 页面栈索引保持 0 概览 / 1 照片库 / 2 人员与分组 / 3 审核中心 / 4 数据工具
-# （页面索引与测试/装配引用解耦于本次纯导航顺序调整）。
-# 2026-10-01 页面化：审核中心由触发式导航项（模态 ReviewDialog）改为常驻页面；
-# 行 5（设置）仍是触发式导航项（打开模态对话框，不切页）。
+# 导航行 0 概览 / 1 人员与分组 / 2 照片库 / 3 数据处理中心 / 4 数据工具；
+# 页面栈索引保持 0 概览 / 1 照片库 / 2 人员与分组 / 3 数据处理中心 / 4 数据工具
+# （页面索引与测试/装配引用解耦于导航顺序调整）。
+# 2.9.16（Owner 2026-11-03）：行 3 审核中心 → 数据处理中心（审批队列整体
+# 移除，页面承载已终审簇树形文件夹 + 按簇导出）；行 5（设置）仍是触发式
+# 导航项（打开模态对话框，不切页）。
 _NAV_ROW_TO_PAGE = {0: 0, 1: 2, 2: 1, 3: 3, 4: 4}
 _PAGE_TO_NAV_ROW = {page: row for row, page in _NAV_ROW_TO_PAGE.items()}
 _NAV_LABELS = (
     text.NAV_OVERVIEW, text.NAV_PEOPLE, text.NAV_PHOTO_LIBRARY,
-    text.NAV_REVIEW_CENTER, text.NAV_DATA_TOOLS, text.NAV_SETTINGS,
+    text.NAV_DATA_PROCESSING, text.NAV_DATA_TOOLS, text.NAV_SETTINGS,
 )
 # 参考图导航 rail 图标（Owner 2026-10-30 裁决：DEC-10=A 按图推翻）；
 # Fluent 系统图标字体离线渲染，缺失时优雅降级为纯文字（visual_style）。
-_NAV_ICON_NAMES = ("home", "people", "photo", "review", "data", "settings")
+_NAV_ICON_NAMES = ("home", "people", "photo", "folder", "data", "settings")
 
 
 def _exclusive(label: str) -> Callable:
@@ -249,9 +251,9 @@ class MainWindow(QMainWindow):
     """Main window for the PhotoArchiver desktop application.
 
     The window owns no business logic; it delegates button actions to controllers
-    and reflects worker task events in widgets. Step 12 expanded the toolbar
-    from scan-only to the full闭环 (import / scan / review / archive) and
-    replaced the bare progress placeholder with a photo list.
+    and reflects worker task events in widgets. The toolbar (2.9.16 现状) hosts
+    plugin actions only; the flow entries live on their pages
+    (import → people, scan/archive → photo library, export → data center).
     """
 
     def __init__(self, context: ApplicationContext) -> None:
@@ -332,7 +334,7 @@ class MainWindow(QMainWindow):
             executor=self._context.worker_executor,
             parent=self,
         )
-        self._review_controller = self._context.review_controller  # set by bootstrap
+        self._data_center_controller = self._context.data_center_controller
         self._photo_list_controller = self._context.photo_list_controller  # set by bootstrap
         self._settings_controller = self._context.settings_controller  # set by bootstrap (Step 13)
         self._export_controller = self._context.export_controller  # already assembled in ui_assembly (ISSUE-016 fixed)
@@ -353,8 +355,6 @@ class MainWindow(QMainWindow):
         self._import_action.triggered.connect(self._on_import_clicked)
         self._scan_action = QAction(ACTION_SCAN_FOLDER, self)
         self._scan_action.triggered.connect(self._on_scan_clicked)
-        self._review_action = QAction(ACTION_REVIEW_PENDING, self)
-        self._review_action.triggered.connect(self._on_review_clicked)
         self._archive_action = QAction(ACTION_ARCHIVE, self)
         self._archive_action.triggered.connect(self._on_archive_clicked)
         # 维护操作（数据工具页）。
@@ -383,7 +383,7 @@ class MainWindow(QMainWindow):
         # 任务运行时置灰的冲突入口全集（Batch 1 语义：置灰 + 原因说明）。
         self._plugin_actions: list[QAction] = []
         self._conflicting_actions = [
-            self._import_action, self._scan_action, self._review_action,
+            self._import_action, self._scan_action,
             self._archive_action, self._export_action,
             self._detect_duplicates_action, self._delete_photos_action,
             self._delete_person_action, self._settings_action,
@@ -414,7 +414,6 @@ class MainWindow(QMainWindow):
         for action, icon_name in (
             (self._import_action, "people"),
             (self._scan_action, "sync"),
-            (self._review_action, "check"),
             (self._archive_action, "save"),
         ):
             action.setIcon(fluent_icon(icon_name, token("pa-text-secondary")))
@@ -548,18 +547,16 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(self._overview_page)  # index 0: 概览
         self._pages.addWidget(self._build_photo_library_page())  # index 1: 照片库
         self._pages.addWidget(self._build_people_page())  # index 2: 人员与分组
-        # 2026-10-01 页面化：审核中心常驻页（原 ReviewDialog 弹窗退役）。
-        self._review_center_page = ReviewCenterPage(
-            self._review_controller,
+        # 2.9.16（Owner 2026-11-03 裁决）：审核中心退役（审批队列整体移除），
+        # 页面更换为数据处理中心——已终审簇树形文件夹 + 按簇导出。
+        self._data_processing_page = DataProcessingPage(
+            self._data_center_controller,
             self,
-            thumbnail_source=self._photo_list_controller,
         )
-        self._review_center_page.review_changed.connect(self._on_review_changed)
-        # 导航调序（Owner 2026-10-30）：人员与分组＝导航行 1。
-        self._review_center_page.pairing_requested.connect(
-            lambda: self._nav_list.setCurrentRow(1),
+        self._data_processing_page.export_requested.connect(
+            self._on_data_export_clicked,
         )
-        self._pages.addWidget(self._review_center_page)  # index 3: 审核中心
+        self._pages.addWidget(self._data_processing_page)  # index 3: 数据处理中心
         self._pages.addWidget(self._build_data_tools_page())  # index 4: 数据工具
 
         central = QWidget(self)
@@ -916,13 +913,12 @@ class MainWindow(QMainWindow):
     def _on_nav_changed(self, row: int) -> None:
         """Switch pages for page rows; trigger dialogs for action rows.
 
-        Review-center and settings rows: the review center is now a real page
-        (2026-10-01 页面化) whose queue refreshes on entry; only the settings
-        row remains a trigger, snapping the selection back so the nav
-        highlight always mirrors the visible page.
+        数据处理中心与设置行：数据处理中心是真实页面（2.9.16 替代审核
+        中心），进入即刷新簇树；设置行仍是触发项——回弹高亮使导航始终
+        镜像可见页面。
         """
-        if row == 3:  # 审核中心：进入页面即刷新待审核队列
-            self._review_center_page.refresh()
+        if row == 3:  # 数据处理中心：进入页面即刷新已终审簇
+            self._data_processing_page.refresh()
         if row == 5:  # 设置 → 模态对话框
             self._snap_nav_to_page()
             self._on_settings_clicked()
@@ -965,7 +961,8 @@ class MainWindow(QMainWindow):
             return
         handlers = {
             "import": self._on_import_clicked, "scan": self._on_scan_clicked,
-            "review": self._on_review_clicked, "settings": self._on_settings_clicked,
+            "review": lambda: self._nav_list.setCurrentRow(1),
+            "settings": self._on_settings_clicked,
             "model": self._on_model_help_clicked,
             "archive": self._on_archive_clicked,
         }
@@ -987,16 +984,15 @@ class MainWindow(QMainWindow):
         controller = self._workspace_controller
         pairs = (
             (self._archive_action, controller.archive_guidance()),
-            (self._review_action, controller.review_guidance()),
             (self._delete_photos_action, ActionGuidance(
                 bool(self._collect_selected_photo_ids()), text.DELETE_PHOTOS_NO_SELECTION,
             )),
         )
         busy = self._task_coordinator.is_busy
-        # 构造期首次渲染时审核页尚未创建（_build_central 之后才存在）。
-        review_page = getattr(self, "_review_center_page", None)
-        if review_page is not None:
-            review_page.set_busy(busy)
+        # 构造期首次渲染时页面尚未创建（_build_central 之后才存在）。
+        data_page = getattr(self, "_data_processing_page", None)
+        if data_page is not None:
+            data_page.set_busy(busy)
         for action, guidance in pairs:
             if busy:
                 self._action_states[action] = (guidance.enabled, guidance.tooltip)
@@ -1030,7 +1026,8 @@ class MainWindow(QMainWindow):
             return
         handlers = {
             "import": self._on_import_clicked, "scan": self._on_scan_clicked,
-            "review": self._on_review_clicked, "settings": self._on_settings_clicked,
+            "review": lambda: self._nav_list.setCurrentRow(1),
+            "settings": self._on_settings_clicked,
             "model": self._on_model_help_clicked,
         }
         handler = handlers.get(button.property("next_action"))
@@ -1291,8 +1288,10 @@ class MainWindow(QMainWindow):
                 with QSignalBlocker(self._filter_bar):
                     self._refresh_filter_persons()
             self._refresh_photo_list()
-            if task_name in ("match_persons", "run_recognition"):
-                self._refresh_review_pending()
+            if task_name == "face_clustering":
+                # 2.9.16：聚类终态改变已终审簇集合——数据处理中心若在展示
+                # 旧代际需重读（与聚类卡终态刷新同教训，98ddc46）。
+                self._data_processing_page.refresh()
             if task_name in ("scan_photos", "run_recognition", "face_clustering"):
                 # 追加轮 25（Owner 实机：扫描完成后特征数据下拉仍空、聚类键
                 # 灰）：扫描即识别（scan_photos）会创建识别运行——聚类卡的
@@ -1318,6 +1317,11 @@ class MainWindow(QMainWindow):
         if event.task_name == "face_clustering" and isinstance(event.result, FaceClusterRun):
             # 任务书阶段 B（D3=A3）：建议生成在页面刷新前完成——刷新即含建议。
             self._auto_suggest_after_clustering(event.result)
+        if event.task_name == "export_clusters" and isinstance(
+            event.result, FolderExportResult,
+        ):
+            # 2.9.16：数据处理中心导出终态——页面弹摘要（成功/跳过/失败）。
+            self._data_processing_page.show_export_summary(event.result)
         self._refresh_task_results(event.task_name)
 
     def _auto_suggest_after_clustering(self, cluster_run: FaceClusterRun) -> None:
@@ -1560,21 +1564,34 @@ class MainWindow(QMainWindow):
         self._refresh_filter_persons()
         self._refresh_workspace_state()
 
-    @_exclusive(ACTION_REVIEW_PENDING)
-    def _on_review_clicked(self) -> None:
-        """Switch to the review center page (2026-10-01 页面化：弹窗退役）。
+    @_exclusive(task_label("export_clusters"))
+    def _on_data_export_clicked(self) -> None:
+        """数据处理中心导出：选目录 → 计划+后台复制 → 终态摘要弹窗。
 
-        保留函数名以稳定工具栏 / 概览 CTA 接线。审核动作改为页面内常驻操作；
-        照片墙刷新由页面的 review_changed 信号驱动（原模态关闭后刷新语义
-        保持为动作后即时刷新）。任务运行期间页面按钮经 set_busy 置灰。
+        单飞经 ``_exclusive``（任务运行期重复点击被准入拒绝）；复制本体在
+        Worker（数百张秒级），完成摘要由 :meth:`_on_completed` 按任务名
+        回调到页面（busy 释放同样经 coordinator 状态回调自动恢复）。
         """
-        self._nav_list.setCurrentRow(3)
-
-    @Slot()
-    def _on_review_changed(self) -> None:
-        """审核动作后立即刷新工作区状态与照片墙（原模态关闭后刷新语义）。"""
-        self._refresh_workspace_state()
-        self._refresh_photo_list()
+        clusters = self._data_processing_page.current_clusters
+        if not clusters:
+            QMessageBox.information(
+                self, text.DATA_CENTER_EXPORT_SUMMARY_TITLE,
+                text.DATA_CENTER_EXPORT_NOTHING,
+            )
+            return
+        destination = QFileDialog.getExistingDirectory(
+            self, text.DATA_CENTER_EXPORT_PICK_TITLE,
+        )
+        if not destination:
+            return
+        runnable = self._data_center_controller.export(
+            Path(destination), clusters,
+        )
+        if runnable is None:
+            return
+        self._connect_task_signals(
+            runnable, self._data_center_controller.connect_signals,
+        )
 
     @_exclusive(task_label("archive_photos"))
     def _on_archive_clicked(self) -> None:
@@ -2104,15 +2121,3 @@ class MainWindow(QMainWindow):
         )
         self._connect_task_signals(runnable, self._export_controller.connect_signals)
 
-    def _refresh_review_pending(self) -> None:
-        """Re-query recognition results so newly created PENDING entries surface.
-
-        Called after face recognition completes. 2026-10-01 页面化：直接刷新
-        常驻审核页的队列（原"下次打开 ReviewDialog 生效"），并保留状态栏计数
-        反馈——Review business rules are untouched.
-        """
-        pending = self._review_controller.list_pending()
-        self._review_center_page.refresh()
-        self._status_label.setText(
-            self._status_label.text() + " · " + STATUS_PENDING_REVIEW_COUNT.format(count=len(pending))
-        )

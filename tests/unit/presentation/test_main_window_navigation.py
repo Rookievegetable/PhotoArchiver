@@ -1,9 +1,9 @@
 """Batch 3 navigation, overview CTA and persistent task panel (no workers).
 
 Information-architecture acceptance: six navigation entries (stage B adds
-人员与分组; 2026-10-01 turns the review center into a persistent page),
-page stack, settings trigger row, data-tools page hosting the maintenance
-actions, and a task panel that stays visible on every page.
+人员与分组; 2.9.16 replaces the review center with the data-processing
+center), page stack, settings trigger row, data-tools page hosting the
+maintenance actions, and a task panel that stays visible on every page.
 """
 
 from dataclasses import replace
@@ -62,20 +62,21 @@ def test_main_toolbar_hosts_plugin_actions_only(nav) -> None:
     """Owner 2026-10-30：固定入口栏撤除——四个流程动作不再占顶部工具栏。
 
     工具栏对象保留为插件挂点（ADR-038 findChild "Main"）；默认零插件时
-    工具栏隐藏（界面上完全不出现）。四个固定动作仍存在且可用（入口移入
-    各页面：导入→人员与分组页按钮、扫描→照片库页下一步/空态、审核→导航
-    审核中心、归档→照片库页下一步/批量归档）。
+    工具栏隐藏（界面上完全不出现）。三个固定动作仍存在且可用（入口移入
+    各页面：导入→人员与分组页按钮、扫描→照片库页下一步/空态、归档→照片
+    库页下一步/批量归档；审核动作已随审核中心退役移除）。
     """
     window = nav.window
     toolbar = window.findChild(QToolBar, "Main")
     assert toolbar is not None
     assert toolbar.actions() == []
     assert toolbar.isHidden()
-    # 四个固定动作仍完整接线：在窗口准入体系内（忙碌置灰集）、可从其入口
+    # 固定动作仍完整接线：在窗口准入体系内（忙碌置灰集）、可从其入口
     # 触发（各动作的启用态仍随工作区快照/任务态计算，如归档需配置根目录）。
+    assert not hasattr(window, "_review_action")  # 2.9.16 审核中心退役
     for action in (
         window._import_action, window._scan_action,
-        window._review_action, window._archive_action,
+        window._archive_action,
     ):
         assert action in window._conflicting_actions
 
@@ -174,22 +175,22 @@ def test_navigation_switches_between_the_five_pages(nav) -> None:
     window._nav_list.setCurrentRow(2)
     assert window._pages.currentIndex() == 1  # 照片库
     window._nav_list.setCurrentRow(3)
-    assert window._pages.currentIndex() == 3  # 审核中心（2026-10-01 页面化）
+    assert window._pages.currentIndex() == 3  # 数据处理中心（2.9.16 替代审核中心）
     window._nav_list.setCurrentRow(4)
     assert window._pages.currentIndex() == 4  # 数据工具
     window._nav_list.setCurrentRow(0)
     assert window._pages.currentIndex() == 0
 
 
-def test_review_center_nav_switches_to_persistent_page(nav) -> None:
-    """2026-10-01 页面化：审核中心是常驻页面，高亮驻留、进入即刷新队列。"""
+def test_data_processing_nav_switches_to_persistent_page(nav) -> None:
+    """2.9.16：数据处理中心是常驻页面，高亮驻留、进入即刷新簇树。"""
     window = nav.window
-    refresh = Mock(wraps=window._review_center_page.refresh)
-    window._review_center_page.refresh = refresh  # type: ignore[method-assign]
+    refresh = Mock(wraps=window._data_processing_page.refresh)
+    window._data_processing_page.refresh = refresh  # type: ignore[method-assign]
     window._nav_list.setCurrentRow(3)
     assert window._pages.currentIndex() == 3
     assert window._nav_list.currentRow() == 3  # 页面行高亮驻留（不再回弹）
-    assert window._review_center_page.isVisible()
+    assert window._data_processing_page.isVisible()
     refresh.assert_called_once()
 
 
@@ -235,9 +236,9 @@ def test_busy_disables_data_tools_and_overview_cta_then_restores(nav) -> None:
 def test_nav_entries_carry_the_six_labels(nav) -> None:
     window = nav.window
     labels = [window._nav_list.item(row).text() for row in range(window._nav_list.count())]
-    # Owner 2026-10-30：照片库/人员与分组位置调换。
+    # Owner 2026-10-30：照片库/人员与分组位置调换；2.9.16 行 3＝数据处理中心。
     assert labels == [
         text.NAV_OVERVIEW, text.NAV_PEOPLE, text.NAV_PHOTO_LIBRARY,
-        text.NAV_REVIEW_CENTER, text.NAV_DATA_TOOLS, text.NAV_SETTINGS,
+        text.NAV_DATA_PROCESSING, text.NAV_DATA_TOOLS, text.NAV_SETTINGS,
     ]
 

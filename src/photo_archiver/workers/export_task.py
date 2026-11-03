@@ -5,6 +5,11 @@ Worker 通用执行器框架（QtWorkerExecutor）下，ExportTask 封装 Export
 """
 
 from photo_archiver.application.dtos.export import ExportScope
+from photo_archiver.application.services.cluster_folder_export_service import (
+    ClusterFolderExportService,
+    FolderExportPlan,
+    FolderExportResult,
+)
 from photo_archiver.application.services.export_service import ExportService
 from photo_archiver.application.ports.exporter import Exporter
 from photo_archiver.domain import PhotoSearchCriteria
@@ -56,3 +61,32 @@ class ExportTask(WorkerTask[str]):
         self.raise_if_cancelled()
         self.report_progress("Export finished", current=1, total=1)
         return result
+
+
+class ClusterFolderExportTask(WorkerTask[FolderExportResult]):
+    """Run the per-cluster folder export as a worker task.
+
+    数据处理中心导出：逐照片复制到 {目标}/簇NN_人名/。与归档任务的粗粒度
+    两阶段不同，本任务按项流式回报进度（复制数百张照片时秒级，逐项进度
+    让状态栏可见推进）。
+    """
+
+    def __init__(
+        self,
+        service: ClusterFolderExportService,
+        plan: FolderExportPlan,
+    ) -> None:
+        """Initialize the task with the export service and the prebuilt plan."""
+        super().__init__("export_clusters")
+        self._service = service
+        self._plan = plan
+
+    def execute(self) -> FolderExportResult:
+        """Execute the folder export, streaming per-photo progress."""
+        self.raise_if_cancelled()
+        return self._service.execute(
+            self._plan,
+            progress=lambda done, total: self.report_progress(
+                "Exporting cluster folders", current=done, total=total,
+            ),
+        )

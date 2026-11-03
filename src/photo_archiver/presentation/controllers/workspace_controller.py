@@ -74,7 +74,11 @@ class WorkspaceController:
         return ActionGuidance(True, text.WORKSPACE_ARCHIVE_READY.format(count=status.archivable_count))
 
     def review_guidance(self) -> ActionGuidance:
-        """An empty review queue remains an inspectable screen."""
+        """Overview step-4 detail only（审核队列已随 2.9.16 移除）.
+
+        审核中心页退役后本指引不再驱动任何导航动作——概览页「审核」步骤卡
+        仍以待审核数为数据口径（Owner 2026-11-03：概览不动），故方法保留。
+        """
         count = self.status.pending_review_count if self.status is not None else 0
         return ActionGuidance(True, text.REVIEW_EMPTY if not count
                               else text.STATUS_PENDING_REVIEW_COUNT.format(count=count))

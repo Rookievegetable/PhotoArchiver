@@ -65,8 +65,8 @@ def test_initial_snapshot_queries_effective_root_and_explains_empty_actions(work
     assert not hasattr(window, "_match_action")
     assert not window._archive_action.isEnabled()
     assert window._archive_action.toolTip() == text.WORKSPACE_ROOT_UNAVAILABLE
-    assert window._review_action.isEnabled()
-    assert window._review_action.toolTip() == text.REVIEW_EMPTY
+    # 2.9.16：审核动作随审核中心退役移除；概览审核步骤卡仍读数据口径。
+    assert not hasattr(window, "_review_action")
     assert not window._delete_photos_action.isEnabled()
     assert window._delete_photos_action.toolTip() == text.DELETE_PHOTOS_NO_SELECTION
     window._nav_list.setCurrentRow(2)  # 照片库页（导航调序后行 2）：next 引导按钮宿主页
@@ -108,7 +108,6 @@ def test_refresh_replaces_feature_guidance_and_next_step(
     assert window._match_next_button.property("next_action") == "scan"
     assert window._archive_action.isEnabled()
     assert window._archive_action.toolTip() == text.WORKSPACE_ARCHIVE_READY.format(count=1)
-    assert window._review_action.toolTip() == text.STATUS_PENDING_REVIEW_COUNT.format(count=2)
 
 
 def test_selection_clear_and_model_reset_only_render_cached_snapshot(workspace):
@@ -167,7 +166,6 @@ def test_refresh_while_reserved_keeps_actions_locked_then_uses_cached_latest(wor
     workspace.query.assert_not_called()
     assert window._scan_action.isEnabled()
     assert window._archive_action.isEnabled()
-    assert window._review_action.isEnabled()
     assert not window._delete_photos_action.isEnabled()
     assert not window._match_next_button.isVisible()
     assert not window._archive_next_button.isVisible()
@@ -238,7 +236,7 @@ def test_terminal_refresh_restores_latest_not_pre_task_action_state(
     assert not window._task_coordinator.is_busy
     assert window._scan_action.isEnabled()
     assert window._archive_action.isEnabled() == (latest is READY)
-    assert window._review_action.isEnabled()
+    assert not hasattr(window, "_review_action")  # 2.9.16 审核中心退役
     assert not window._delete_photos_action.isEnabled()
     assert not window._cancel_action.isEnabled()
     if latest is EMPTY:
@@ -283,22 +281,18 @@ def test_next_button_invokes_decorated_dialog_handler_after_idle_and_refreshes(
         workspace.state.value = READY
         return 1
 
-    # 2026-10-01 页面化：review 路由不再开模态——改为断言"忙时被准入拦截、
-    # 空闲后进入审核页且队列即席刷新"。
-    page_refresh = Mock()
-    monkeypatch.setattr(window._review_center_page, "refresh", page_refresh)
+    # 2.9.16：review 路由（终审语义）导航到「人员与分组」（行 1，页面栈 2）
+    # ——审批队列已随审核中心退役，终审动作在配对页完成。
     reservation = window._task_coordinator.reserve("busy")
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     assert calls == []
-    assert page_refresh.call_count == 0
     window._task_coordinator.release(reservation)
     assert button.isEnabled()
     workspace.query.reset_mock()
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     if route == "review":
-        assert window._pages.currentIndex() == 3  # 审核中心页（页面化）
-        assert window._nav_list.currentRow() == 3
-        page_refresh.assert_called_once()  # 进入页面即刷新队列
+        assert window._pages.currentIndex() == 2  # 人员与分组（页面栈 2）
+        assert window._nav_list.currentRow() == 1
         # 原模态 execute() 内的状态翻转（PENDING→READY）由这里等价复现，
         # 使随后的动作恢复断言与既有基线保持同一。
         workspace.state.value = READY

@@ -61,6 +61,7 @@ from photo_archiver.application.ports import (
 )
 from photo_archiver.application.services import (
     ArchiveExecutor,
+    ClusterFolderExportService,
     BackfillHistoricalPeopleService,
     ClusterFacesService,
     ClusterResultsService,
@@ -133,6 +134,7 @@ __all__ = [
     "RecognitionFailureService",
     "ClusterFacesService",
     "ClusterFacesUseCase",
+    "ClusterFolderExportService",
     "ClusterResultsService",
     "PhotoIgnoreService",
     "ListRecognitionRunsService",

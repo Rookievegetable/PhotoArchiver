@@ -863,7 +863,7 @@ ICONS: dict[str, str] = {
     "home": "",          # 概览
     "photo": "",         # 照片库
     "people": "",        # 人员与分组
-    "review": "",        # 审核中心（对勾）
+    "folder": "",          # 数据处理中心（文件夹）
     "data": "",          # 数据工具
     "settings": "",      # 设置
     "search": "",        # 搜索

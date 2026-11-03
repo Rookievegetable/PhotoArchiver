@@ -11,6 +11,8 @@ from uuid import UUID
 from loguru import logger
 
 from photo_archiver.application.dtos.cluster_results import (
+    ApprovedClusterPhoto,
+    ApprovedClusterView,
     ClusterDetailView,
     ClusterMemberDetail,
     ClusterRunResults,
@@ -20,7 +22,13 @@ from photo_archiver.application.services.cluster_dataset import (
     outcome_summary_for,
     snapshots_for,
 )
+# 注意：ASSIGNMENT_STATUS_CONFIRMED 在 domain/__init__ 的 __all__ 里挂名但
+# 并未实际导入（历史陷阱）——按项目惯例从实体模块直取。
+from photo_archiver.domain.entities.cluster_assignment import (
+    ASSIGNMENT_STATUS_CONFIRMED,
+)
 from photo_archiver.domain import (
+    ClusterPersonAssignment,
     ClusterPersonAssignmentRepository,
     FaceClusterMember,
     FaceClusterRepository,
@@ -87,6 +95,67 @@ class ClusterResultsService:
     def list_cluster_runs(self, recognition_run_id: UUID) -> list[FaceClusterRun]:
         """Return the recognition run's clustering generations, newest first."""
         return self._cluster_repository.list_cluster_runs(recognition_run_id)
+
+    def list_all_runs(self) -> list[FaceClusterRun]:
+        """Return every clustering generation, newest first（数据处理中心代际轴）.
+
+        仓储契约是创建序**升序**（``ORDER BY created_at, id``，投影重建遍历
+        用）——本方法反转后透出：代际下拉最新在前、默认选中最新代际。
+        """
+        return list(reversed(self._cluster_repository.list_all_cluster_runs()))
+
+    def approved_clusters(self, cluster_run_id: UUID) -> list[ApprovedClusterView]:
+        """人工终审通过的簇只读视图（数据处理中心数据源）.
+
+        口径与归档投影支撑一致（``PROJECTION_SUPPORT_STATUSES = {confirmed}``）：
+        每簇取最新决策行（``list_by_cluster_run`` 最新在前，逐簇首见即最新，
+        与 ``list_latest_decision`` 的 INV-1 读取语义同源），仅
+        ``status=confirmed`` 入选——``suggested``/``auto_confirmed`` 是机器
+        决策（后者是"待人工终审"），``rejected``/``unassigned``/无决策一律
+        不进，机器结论不得伪装人工终审。
+
+        成员照片复用 :meth:`results` 的拼装（簇内按 photo_id 去重、路径+脸序
+        确定性排序），并**剔除该代际被忽略的照片**（``results`` 只标记不剔
+        除——展示需要标记位，导出口径不要）。``person_name`` 保持 None：
+        人员名称解析属展示层职责（人员已删时展示回落「簇NN」），本服务不
+        依赖人员仓储。
+        """
+        if self._assignment_repository is None:
+            return []
+        results = self.results(cluster_run_id)
+        if results is None:
+            return []
+        ignored_photo_ids = self.ignored_photo_ids(cluster_run_id)
+        latest: dict[UUID, ClusterPersonAssignment] = {}
+        for decision in self._assignment_repository.list_by_cluster_run(cluster_run_id):
+            if decision.cluster_id not in latest:
+                latest[decision.cluster_id] = decision
+        views: list[ApprovedClusterView] = []
+        for cluster in results.clusters:
+            latest_decision = latest.get(cluster.cluster_id)
+            if latest_decision is None or latest_decision.status != ASSIGNMENT_STATUS_CONFIRMED:
+                continue
+            photos: dict[UUID, ApprovedClusterPhoto] = {}
+            for member in cluster.members:
+                if (
+                    member.photo_id is None
+                    or member.photo_id in photos
+                    or member.photo_id in ignored_photo_ids
+                ):
+                    continue
+                photos[member.photo_id] = ApprovedClusterPhoto(
+                    photo_id=member.photo_id,
+                    path=member.photo_path,
+                    captured_at=member.captured_at,
+                )
+            views.append(ApprovedClusterView(
+                cluster_id=cluster.cluster_id,
+                ordinal=cluster.ordinal,
+                person_id=latest_decision.person_id,
+                person_name=None,
+                photos=tuple(photos.values()),
+            ))
+        return views
 
     def assignments_active(self, cluster_run_id: UUID) -> list:
         """Return the generation's active (suggested/confirmed) decisions."""

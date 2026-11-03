@@ -16,7 +16,8 @@ from __future__ import annotations
 from datetime import datetime
 
 # ---- 主窗口 · 工具栏 ----
-APP_VERSION = "2.9.15"  # 与 pyproject 同步；标题显示＝运行构建防呆标识（Owner 2026-10-31）。
+APP_VERSION = "2.9.16"  # 与 pyproject 同步；标题显示＝运行构建防呆标识（Owner 2026-10-31）。
+# 2.9.16＝审核中心更换为数据处理中心（已终审簇树形文件夹 + 按簇导出；审批队列整体移除）。
 # 2.9.15＝「归档到该人员」可用态改绿色（success；禁用态自动置灰）。
 # 2.9.14＝单脸硬前提前置到照片墙选区（含多人脸选区直接禁用归档入口）。
 # 2.9.13＝指定人员归档：零可归档禁用确认键 + 批次人员关联搜索。
@@ -35,7 +36,6 @@ APP_VERSION = "2.9.15"  # 与 pyproject 同步；标题显示＝运行构建防�
 MAIN_WINDOW_TITLE = f"PhotoArchiver v{APP_VERSION}"
 ACTION_IMPORT_PEOPLE = "导入人员"
 ACTION_SCAN_FOLDER = "扫描文件夹"
-ACTION_REVIEW_PENDING = "审核待处理"
 ACTION_ARCHIVE = "归档"
 ACTION_RUN_FACE_RECOGNITION = "运行人脸识别"
 ACTION_EXPORT_DATA = "导出数据"
@@ -55,6 +55,7 @@ TASK_LABELS = {
     "face_clustering": "人脸聚类",
     "archive_photos": "归档",
     "export": "导出",
+    "export_clusters": "簇导出",
 }
 STATUS_READY = "就绪"
 STATUS_TASK_STARTED = "{label}已开始"
@@ -234,6 +235,7 @@ STATUS_TASK_PROGRESS = "{label} · {progress} · {message}"
 STATUS_TASK_CANCEL_PROGRESS = "{status} · {cancellation}"
 STATUS_OPERATION_FAILED = "操作未能启动：{detail}"
 STATUS_REFRESH_FAILED = "页面刷新失败，请稍后重试；详情请查看日志。"
+# 概览页第 4 步（审核步骤卡）仍以待审核数为数据口径（页面职责不变）。
 STATUS_PENDING_REVIEW_COUNT = "{count} 条识别结果待审核"
 
 # ---- 主窗口 · 对话框与流程提示 ----
@@ -340,67 +342,28 @@ PHOTO_DETAIL_VIEW_FULL = "查看大图"
 PHOTO_DETAIL_HD_LOADING = "正在加载高清预览..."
 PHOTO_DETAIL_HD_FAILED = "高清预览加载失败，已保留缩略图"
 
-# ---- 审核高清预览（2026-10-01 功能完善） ----
-# D1-A：通过/拒绝按单条结果；D2-A：身份取页面当前选择器（预览内只读展示）；
-# D3-B：审核后停留原地（按钮转已处理态）；D4-A：←/→ 键等价侧边按钮。
-REVIEW_PREVIEW_PREVIOUS = "‹ 上一张"
-REVIEW_PREVIEW_NEXT = "下一张 ›"
-REVIEW_PREVIEW_POSITION = "第 {index} / {total} 条"
-REVIEW_PREVIEW_APPROVE = "通过本条"
-REVIEW_PREVIEW_REJECT = "拒绝本条"
-REVIEW_PREVIEW_DONE_APPROVED = "本条已通过"
-REVIEW_PREVIEW_DONE_REJECTED = "本条已拒绝"
-REVIEW_PREVIEW_PHOTO_MISSING = "照片实体缺失，无法加载"
+# ---- 数据处理中心（2026-11-03，替代原审核中心页） ----
+# Owner 裁决：审核队列整体移除（批量确认已覆盖），本页承载已终审簇的
+# 树形文件夹展示与按簇导出（照片复制不移动、重名跳过、所见即所得）。
+DATA_CENTER_TITLE = "数据处理中心"
+DATA_CENTER_SUBTITLE = "{cluster_count} 个已终审簇 · {photo_count} 张照片就绪"
+DATA_CENTER_RUN_LABEL = "聚类代际"
+DATA_CENTER_RUN_NONE = "（暂无聚类代际）"
+DATA_CENTER_EXPORT_BUTTON = "导出全部簇"
+DATA_CENTER_EXPORT_BUTTON_COUNTED = "导出全部簇（{count} 张）"
+DATA_CENTER_EMPTY_TEXT = (
+    "尚无人工终审通过的簇。\n在「人员与分组」页完成配对终审（确认/指派人员）后，"
+    "这里会按文件夹列出可导出的簇。"
+)
+DATA_CENTER_CLUSTER_NODE = "簇{ordinal:02d} {person}（{count} 张）"
+DATA_CENTER_CLUSTER_NODE_UNNAMED = "簇{ordinal:02d}（{count} 张）"
+DATA_CENTER_COLUMN_NAME = "名称"
+DATA_CENTER_COLUMN_DATE = "拍摄日期"
+DATA_CENTER_EXPORT_PICK_TITLE = "选择导出目录"
+DATA_CENTER_EXPORT_SUMMARY_TITLE = "簇导出结果"
+DATA_CENTER_EXPORT_SUMMARY = "簇导出完成：成功 {exported} 张，跳过 {skipped} 张，失败 {failed} 张。"
+DATA_CENTER_EXPORT_NOTHING = "当前代际没有可导出的已终审簇。"
 
-
-# ---- 审核中心页面（2026-10-01 页面化，原 ReviewDialog） ----
-REVIEW_DIALOG_TITLE = "审核待处理识别结果"
-# 引导条：两条身份建立路径的分工——冷启动配对链（ordered_suggestion → 人工确认）
-# 在「人员与分组」页；本页只做 D-1 个别处理。只引导，不自动化身份归属。
-REVIEW_GUIDANCE_TEXT = (
-    "冷启动身份建立：识别 → 运行人脸聚类 → 人物配对工作台（按名单顺序生成配对建议）"
-    "→ 人工确认后身份生效并沉淀样本。本页用于零散结果的个别处理：选择人员后「通过」"
-    "写入归属（人工身份为最终结果）。"
-)
-REVIEW_GUIDANCE_PAIRING_BUTTON = "前往人物配对工作台"
-REVIEW_APPROVE_SELECTED = "通过所选"
-REVIEW_REJECT_SELECTED = "拒绝所选"
-REVIEW_APPROVE_ALL = "全部通过"
-REVIEW_APPROVE_SELECTED_COUNTED = "通过所选（{count}）"
-REVIEW_REJECT_SELECTED_COUNTED = "拒绝所选（{count}）"
-REVIEW_APPROVE_ALL_COUNTED = "全部通过（{count}）"
-REVIEW_APPROVE_ALL_CONFIRM_TITLE = "确认全部通过"
-REVIEW_APPROVE_ALL_CONFIRM = (
-    "将把全部 {count} 条待审核结果标记为「已通过」，完成后它们会从待审核列表移除。\n"
-    "界面内没有批量撤销操作；已通过的照片仍可在照片墙中筛选复核。\n\n确定继续？"
-)
-REVIEW_STATUS_LINE = (
-    "待审核 {count} 条。选择记录后点「通过所选」或「拒绝所选」，或点「全部通过」完成整批。"
-)
-REVIEW_ROW_FORMAT = "照片={photo_label}　人员={person_label}"
-REVIEW_ROW_DETAIL_FORMAT = "{confidence_text} · 状态：{status}"
-REVIEW_CONFIDENCE_FORMAT = "置信度：{band}（{value:.2f}）"
-# Stage 4 D-1：人工批准时必须能指定身份，否则批准后的行无法进入归档。
-REVIEW_IDENTITY_LABEL = "批准时指定人员"
-REVIEW_IDENTITY_UNRESOLVED = "（未指定）"
-REVIEW_IDENTITY_HINT = (
-    "新识别结果不含身份归属；在此选择人员后「通过」才会写入归属并可进入归档。"
-)
-REVIEW_DECISION_BLOCKED_TITLE = "无法完成审核"
-REVIEW_DECISION_BLOCKED_FALLBACK = "该操作当前无法完成，请稍后重试。"
-REVIEW_PHOTO_UNCLUSTERED = "该照片尚未完成聚类，请先运行聚类后再审核。"
-REVIEW_PHOTO_AMBIGUOUS = "该照片包含多个聚类分组，请在「人员与分组」页的配对工作台中按组逐一确认归属。"
-
-REVIEW_NO_IDENTITY_WARNING = (
-    "未选择人员：通过后该结果不会进入归档计划（归档只消费带人员归属的已通过记录）。"
-)
-# 无相似度证据（Stage 4 BLK-5）：confidence 落库为 NULL，不是 0.0。
-REVIEW_CONFIDENCE_NO_EVIDENCE = "无相似度证据"
-REVIEW_CONFIDENCE_VERY_HIGH = "很高"
-REVIEW_CONFIDENCE_HIGH = "较高"
-REVIEW_CONFIDENCE_MEDIUM = "中等"
-REVIEW_CONFIDENCE_LOW = "较低"
-REVIEW_PERSON_UNKNOWN = "未知人员"
 STATUS_PHOTO_LIST_EMPTY = "暂无照片——请先扫描照片文件夹"
 # G-4：照片墙状态角标（PhotoThumbnailDelegate 右上角小签）。
 STATUS_BADGE_PENDING = "待审核"
@@ -855,13 +818,14 @@ SCAN_ANALYZE_NOTHING_PENDING = "无待提取特征的照片（增量集为空）
 SCAN_ANALYZE_CANCELLED_NOTE = "特征提取已在取消请求后跳过。"
 
 WORKSPACE_ROOT_UNAVAILABLE = "归档根目录未配置或不可用；请前往「设置」选择可写目录。"
-WORKSPACE_ARCHIVE_EMPTY = "暂无可归档照片；请前往「审核待处理」批准识别结果。已归档照片不会重复归档。"
+WORKSPACE_ARCHIVE_EMPTY = "暂无可归档照片；请在「人员与分组」页完成配对终审。已归档照片不会重复归档。"
 WORKSPACE_ARCHIVE_READY = "有 {count} 张照片可归档；选中照片时仅归档选区。"
 WORKSPACE_NEXT_IMPORT = "下一步：导入人员"
 WORKSPACE_NEXT_SCAN = "扫描文件夹（登记并提取特征）"
-WORKSPACE_NEXT_REVIEW = "前往审核待处理"
+WORKSPACE_NEXT_REVIEW = "前往人员与分组（完成终审）"
 WORKSPACE_NEXT_SETTINGS = "前往归档设置"
 WORKSPACE_NEXT_MODEL = "查看模型配置说明"
+# 概览页审核步骤卡空态文案（步骤语义保留：数据口径不变）。
 REVIEW_EMPTY = "暂无待审核结果。扫描照片时会对单脸照片自动生成识别记录；已完成审核的结果不会在此重复显示。"
 WORKSPACE_CANCEL_IDLE = "当前没有可取消的活动任务。"
 WORKSPACE_CANCEL_READY = "请求取消当前任务；已完成的结果会保留。"
@@ -898,7 +862,7 @@ CLUSTER_DETAIL_IGNORE_FAILED = "操作失败：{reason}"
 NAV_OVERVIEW = "概览"
 NAV_PHOTO_LIBRARY = "照片库"
 NAV_PEOPLE = "人员与分组"
-NAV_REVIEW_CENTER = "审核中心"
+NAV_DATA_PROCESSING = "数据处理中心"
 NAV_DATA_TOOLS = "数据工具"
 NAV_SETTINGS = "设置"
 NAV_DATA_TOOLS_HINT = "维护操作：导出数据、检测重复照片、删除人员等低频操作集中于此。"

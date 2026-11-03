@@ -1,0 +1,238 @@
+"""approved_clusters 查询测试 — 数据处理中心数据口径（2.9.16）.
+
+口径契约：仅最新决策行 ``status=confirmed``（人工终审）入选；
+``suggested``/``auto_confirmed``（机器决策）与终态行不进；
+成员照片按 photo_id 去重、排除该代际被忽略照片。
+"""
+
+from datetime import datetime
+from uuid import uuid4
+
+from photo_archiver.application.services import ClusterResultsService
+from photo_archiver.domain import (
+    FaceBox,
+    FaceCluster,
+    FaceClusterMember,
+    FaceClusterRun,
+    FaceEmbedding,
+    FaceObservation,
+    RecognitionRun,
+    RunPhotoSnapshot,
+)
+from photo_archiver.domain.entities.cluster_assignment import (
+    ASSIGNMENT_SOURCE_MANUAL,
+    ASSIGNMENT_SOURCE_ORDERED_AUTO_CONFIRM,
+    ClusterPersonAssignment,
+)
+from photo_archiver.domain.entities.photo_ignore_state import PhotoIgnoreState
+from photo_archiver.infrastructure import (
+    InMemoryClusterPersonAssignmentRepository,
+    InMemoryFaceClusterRepository,
+    InMemoryFaceObservationRepository,
+    InMemoryPhotoIgnoreStateRepository,
+    InMemoryRecognitionRunRepository,
+)
+
+
+class _RunRepoWithPhotos(InMemoryRecognitionRunRepository):
+    def __init__(self):
+        super().__init__()
+        self._run_photos: dict = {}
+
+    def add_run_photos(self, run_id, snapshots):
+        self._run_photos.setdefault(run_id, []).extend(snapshots)
+
+    def list_run_photos(self, run_id):
+        return list(self._run_photos.get(run_id, []))
+
+
+class _Harness:
+    """Seed one generation end-to-end via the real in-memory repositories."""
+
+    def __init__(self):
+        self.runs = _RunRepoWithPhotos()
+        self.observations = InMemoryFaceObservationRepository()
+        self.clusters = InMemoryFaceClusterRepository()
+        self.assignments = InMemoryClusterPersonAssignmentRepository(
+            cluster_scope=self.clusters.list_clusters,
+        )
+        self.ignores = InMemoryPhotoIgnoreStateRepository()
+        self.service = ClusterResultsService(
+            self.runs, self.observations, self.clusters,
+            assignment_repository=self.assignments,
+            photo_ignore_repository=self.ignores,
+        )
+
+    def seed_generation(self):
+        """Create run + cluster_run; return (run, cluster_run)."""
+        run = RecognitionRun(parameters={})
+        self.runs.add_run(run)
+        cluster_run = FaceClusterRun(recognition_run_id=run.id, algorithm_version="v1")
+        self.clusters.add_cluster_run(cluster_run)
+        return run, cluster_run
+
+    def seed_photo(self, run_id, path, captured=datetime(2026, 1, 1)):
+        """Register a photo snapshot + one observation; return observation."""
+        photo_id = uuid4()
+        self.runs.add_run_photos(run_id, [
+            RunPhotoSnapshot(run_id, photo_id, path, captured),
+        ])
+        observation = FaceObservation(
+            run_id=run_id,
+            photo_id=photo_id,
+            face_index=0,
+            photo_face_count=1,
+            det_score=0.9,
+            box=FaceBox(0, 0, 10, 10),
+            embedding=FaceEmbedding((1.0, 0.0)),
+            scope_verdict="in_selected_scope",
+        )
+        self.observations.add_many([observation])
+        return observation
+
+    def seed_cluster(self, cluster_run, run_id, ordinal, observations):
+        """Create a cluster with the given member observations."""
+        cluster = FaceCluster(
+            cluster_run_id=cluster_run.id, run_id=run_id, ordinal=ordinal,
+            member_count=len(observations), sort_key=f"k{ordinal}",
+            first_captured_at=datetime(2026, 1, 1),
+        )
+        self.clusters.add_clusters([cluster])
+        self.clusters.add_members([
+            FaceClusterMember(
+                cluster_id=cluster.id, observation_id=observation.id,
+                confidence=0.9,
+            )
+            for observation in observations
+        ])
+        return cluster
+
+    @staticmethod
+    def confirmed(cluster_id, person_id):
+        return ClusterPersonAssignment(
+            cluster_id=cluster_id, person_id=person_id,
+            status="confirmed", source=ASSIGNMENT_SOURCE_MANUAL,
+        )
+
+
+def test_only_human_confirmed_clusters_are_listed():
+    harness = _Harness()
+    run, cluster_run = harness.seed_generation()
+    obs_a = harness.seed_photo(run.id, "photos/a.jpg")
+    obs_b = harness.seed_photo(run.id, "photos/b.jpg")
+    obs_c = harness.seed_photo(run.id, "photos/c.jpg")
+    obs_d = harness.seed_photo(run.id, "photos/d.jpg")
+    confirmed = harness.seed_cluster(cluster_run, run.id, 0, [obs_a])
+    suggested = harness.seed_cluster(cluster_run, run.id, 1, [obs_b])
+    auto = harness.seed_cluster(cluster_run, run.id, 2, [obs_c])
+    unassigned = harness.seed_cluster(cluster_run, run.id, 3, [obs_d])
+    person = uuid4()
+    harness.assignments.add_assignments([
+        harness.confirmed(confirmed.id, person),
+        ClusterPersonAssignment(
+            cluster_id=suggested.id, person_id=person, status="suggested",
+        ),
+        # auto_confirmed：机器位置确认＝待人工终审，不得进入导出口径
+        ClusterPersonAssignment(
+            cluster_id=auto.id, person_id=person, status="auto_confirmed",
+            source=ASSIGNMENT_SOURCE_ORDERED_AUTO_CONFIRM,
+        ),
+        # 终态 unassigned 行（曾经的 confirmed 被解除）
+        ClusterPersonAssignment(
+            cluster_id=unassigned.id, person_id=person,
+            status="unassigned",
+        ),
+    ])
+
+    views = harness.service.approved_clusters(cluster_run.id)
+
+    assert [view.cluster_id for view in views] == [confirmed.id]
+    assert views[0].person_id == person
+    assert views[0].person_name is None  # 名称解析属展示层控制器
+    assert views[0].photo_count == 1
+
+
+def test_latest_decision_wins_over_stale_confirmed():
+    """confirmed → unassigned 的簇不再可导出（INV-1 读取语义）。"""
+    harness = _Harness()
+    run, cluster_run = harness.seed_generation()
+    obs = harness.seed_photo(run.id, "photos/a.jpg")
+    cluster = harness.seed_cluster(cluster_run, run.id, 0, [obs])
+    person = uuid4()
+    confirmed = ClusterPersonAssignment(
+        cluster_id=cluster.id, person_id=person,
+        status="confirmed", source=ASSIGNMENT_SOURCE_MANUAL,
+        created_at=datetime(2026, 1, 1),
+    )
+    retired = ClusterPersonAssignment(
+        cluster_id=cluster.id, person_id=person,
+        status="unassigned", created_at=datetime(2026, 1, 2),
+    )
+    harness.assignments.add_assignments([confirmed, retired])
+
+    views = harness.service.approved_clusters(cluster_run.id)
+
+    assert views == []
+
+
+def test_photos_dedup_by_photo_id_and_ignore_ignored_generation_photos():
+    harness = _Harness()
+    run, cluster_run = harness.seed_generation()
+    # 同一照片两张脸（合影）→ 视图去重为一张
+    photo_id = uuid4()
+    harness.runs.add_run_photos(run.id, [
+        RunPhotoSnapshot(run.id, photo_id, "photos/合影.jpg", datetime(2026, 1, 1)),
+    ])
+    faces = []
+    for index in range(2):
+        observation = FaceObservation(
+            run_id=run.id, photo_id=photo_id, face_index=index,
+            photo_face_count=2, det_score=0.9,
+            box=FaceBox(index, 0, 10, 10),
+            embedding=FaceEmbedding((1.0, 0.0)),
+            scope_verdict="in_selected_scope",
+        )
+        harness.observations.add_many([observation])
+        faces.append(observation)
+    ignored_obs = harness.seed_photo(run.id, "photos/ignored.jpg")
+    cluster = harness.seed_cluster(
+        cluster_run, run.id, 0, faces + [ignored_obs],
+    )
+    harness.ignores.add(PhotoIgnoreState(
+        cluster_run_id=cluster_run.id, photo_id=ignored_obs.photo_id,
+    ))
+    harness.assignments.add_assignments([
+        harness.confirmed(cluster.id, uuid4()),
+    ])
+
+    views = harness.service.approved_clusters(cluster_run.id)
+
+    assert len(views) == 1
+    view = views[0]
+    assert view.photo_count == 1  # 合影去重为一张，被忽略照片剔除
+    assert view.photos[0].path == "photos/合影.jpg"
+
+
+def test_unknown_run_and_empty_assignment_port_return_empty():
+    harness = _Harness()
+    assert harness.service.approved_clusters(uuid4()) == []
+    bare = ClusterResultsService(
+        harness.runs, harness.observations, harness.clusters,
+    )
+    run, cluster_run = harness.seed_generation()
+    assert bare.approved_clusters(cluster_run.id) == []
+
+
+def test_list_all_runs_is_newest_first():
+    """仓储按创建序升序（投影重建契约）——服务反转透出，默认选中最新代际。"""
+    harness = _Harness()
+    older_cluster_run = harness.seed_generation()[1]
+    newer_cluster_run = harness.seed_generation()[1]
+    # InMemory 仓储按 created_at 排序——显式给时间差验证方向（实体构造即
+    # 盖 now 时间戳，直接覆写）。
+    older_cluster_run.created_at = datetime(2026, 1, 1)
+    newer_cluster_run.created_at = datetime(2026, 1, 2)
+
+    runs = harness.service.list_all_runs()
+
+    assert [r.id for r in runs] == [newer_cluster_run.id, older_cluster_run.id]

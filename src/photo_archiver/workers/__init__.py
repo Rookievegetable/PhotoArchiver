@@ -10,7 +10,7 @@ from photo_archiver.workers.application_tasks import (
     ScanAndRegisterPhotosTask,
     ScanRegisterAnalyzeTask,
 )
-from photo_archiver.workers.export_task import ExportTask
+from photo_archiver.workers.export_task import ClusterFolderExportTask, ExportTask
 from photo_archiver.workers.events import (
     TaskCancelled,
     TaskCompleted,
@@ -26,6 +26,7 @@ from photo_archiver.workers.task import WorkerTask, WorkerTaskCancelled
 __all__ = [
     "ArchivePhotosTask",
     "ClusterFacesTask",
+    "ClusterFolderExportTask",
     "ExportTask",
     "ConfirmImportTask",
     "ImportPeopleTask",

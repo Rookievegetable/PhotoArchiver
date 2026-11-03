@@ -35,6 +35,9 @@ from photo_archiver.application.services.backfill_historical_people_service impo
     BackfillHistoricalPeopleService,
 )
 from photo_archiver.application.services.cluster_results_service import ClusterResultsService
+from photo_archiver.application.services.cluster_folder_export_service import (
+    ClusterFolderExportService,
+)
 from photo_archiver.application.services.roster_cluster_stats_service import (
     RosterClusterStatsService,
 )
@@ -87,6 +90,7 @@ __all__ = [
     "MatchPersonsService",
     "ClusterFacesService",
     "BackfillHistoricalPeopleService",
+    "ClusterFolderExportService",
     "ClusterResultsService",
     "RosterClusterStatsService",
     "RecognitionFailureService",

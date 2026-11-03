@@ -13,8 +13,8 @@ from photo_archiver.app import bootstrap_application  # noqa: F401
 from photo_archiver.infrastructure.config import AppSettings
 from photo_archiver.presentation.controllers import (
     ArchiveController,
+    DataCenterController,
     ImportPeopleController,
-    ReviewController,
     ScanController,
 )
 from photo_archiver.presentation.views.main_window import MainWindow
@@ -27,12 +27,12 @@ def test_main_window_constructs_with_context(qtbot, tmp_path: Path) -> None:
     context = bootstrap_application(settings)
     window = MainWindow(context)
     qtbot.addWidget(window)
-    assert window.windowTitle() == "PhotoArchiver v2.9.15"  # 版本上墙＝运行构建防呆标识
+    assert window.windowTitle() == "PhotoArchiver v2.9.16"  # 版本上墙＝运行构建防呆标识
     assert window.centralWidget() is not None
 
 
 def test_main_window_exposes_four_controllers(qtbot, tmp_path: Path) -> None:
-    """MainWindow should assemble scan/import/archive/review controllers."""
+    """MainWindow should assemble scan/import/archive/data-center controllers."""
     settings = AppSettings(database_url=f"sqlite:///{tmp_path / 'smoke2.db'}")
     settings.ensure_runtime_directories()
     context = bootstrap_application(settings)
@@ -41,7 +41,7 @@ def test_main_window_exposes_four_controllers(qtbot, tmp_path: Path) -> None:
     assert isinstance(window._scan_controller, ScanController)
     assert isinstance(window._import_controller, ImportPeopleController)
     assert isinstance(window._archive_controller, ArchiveController)
-    assert isinstance(window._review_controller, ReviewController)
+    assert isinstance(window._data_center_controller, DataCenterController)
 
 
 def test_scan_controller_connect_signals_wires_slots(qtbot) -> None:

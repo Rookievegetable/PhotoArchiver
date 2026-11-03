@@ -13,6 +13,12 @@ from PySide6.QtCore import QThreadPool
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from photo_archiver.app import bootstrap_application
+from uuid import uuid4
+
+from photo_archiver.application.dtos.cluster_results import (
+    ApprovedClusterPhoto,
+    ApprovedClusterView,
+)
 from photo_archiver.application.dtos.export import ExportScope
 from photo_archiver.application.dtos.import_draft import ImportDraft
 from photo_archiver.application.dtos.workspace import ModelAvailability, WorkspaceStatus
@@ -134,6 +140,21 @@ def prepare(window, monkeypatch, tmp_path, name, runnable):
                             lambda *a, **k: SimpleNamespace(planned_count=1))
         monkeypatch.setattr(module, "ArchivePreviewDialog", lambda *a, **k: dialog)
         controller, method, entry = window._archive_controller, "execute", "archive"
+    elif name == "export_clusters":
+        # 2.9.16 数据处理中心导出：页面持一个真实簇视图（快照缺失也行——
+        # submit 已桩化，execute 不跑），目录选择器桩化即提交。
+        monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
+        monkeypatch.setattr(
+            window._data_processing_page, "_clusters",
+            [ApprovedClusterView(
+                cluster_id=uuid4(), ordinal=0, person_id=uuid4(),
+                person_name="测试", photos=(
+                    ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/a.jpg"),
+                ),
+            )],
+            raising=False,
+        )
+        controller, method, entry = window._data_center_controller, "export", "data_export"
     else:
         monkeypatch.setattr(module, "ExportDialog", lambda *a, **k: dialog)
         controller, method, entry = window._export_controller, "export", "export"
@@ -166,8 +187,9 @@ def test_five_tasks_block_every_conflicting_entry_and_cancel_correctly(
     for action in window._conflicting_actions:
         assert not action.isEnabled()
         assert TASK_LABELS[name] in action.toolTip()
-    for other in ("import", "scan", "archive", "export", "review", "settings",
-                  "detect_duplicates", "delete_photos", "delete_person"):
+    for other in ("import", "scan", "archive", "export", "data_export",
+                  "settings", "detect_duplicates", "delete_photos",
+                  "delete_person"):
         getattr(window, f"_on_{other}_clicked")()  # bypass disabled QAction
     window._on_plugin_action("anything")
     assert submit.call_count == 1

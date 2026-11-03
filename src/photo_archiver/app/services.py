@@ -16,6 +16,7 @@ from photo_archiver.application import (
     BackfillContentHashService,
     CleanupThumbnailCacheService,
     ClusterFacesService,
+    ClusterFolderExportService,
     ClusterResultsService,
     DeletePersonService,
     DeleteRunPeopleService,
@@ -105,6 +106,7 @@ class ApplicationServices:
     recognition_failures: RecognitionFailureService
     backfill_historical_people: BackfillHistoricalPeopleService
     archive_photos: ArchivePhotosService
+    cluster_folder_export: ClusterFolderExportService
     review_recognition: ReviewRecognitionService
     manual_attribution: ManualAttributionService
     settings: SettingsService
@@ -277,6 +279,12 @@ def build_application_services(
         planner=archive_planner,
         executor=archive_executor,
         default_conflict_strategy=settings.archive_conflict_strategy,
+    )
+    # 数据处理中心（2.9.16）：按簇文件夹导出——与归档执行器共用同一
+    # ArchiveFileStore 实现（.part 原子复制 + 包含性校验），但不写
+    # ArchiveRecord（布局不同，不污染归档去重）。
+    cluster_folder_export_service = ClusterFolderExportService(
+        file_store=FilesystemArchiveFileStore(),
     )
     review_service = ReviewRecognitionService(
         repositories.recognition,
@@ -502,6 +510,7 @@ def build_application_services(
             ),
         ),
         archive_photos=archive_photos_service,
+        cluster_folder_export=cluster_folder_export_service,
         review_recognition=review_service,
         manual_attribution=manual_attribution_service,
         settings=settings_service,

@@ -1,9 +1,9 @@
 """UI controller assembly for PhotoArchiver presentation layer.
 
-Centralizes ReviewController + PhotoListController + SettingsController wiring
-(thumbnail cache, generator, repositories, QSettings-backed user preferences
-store) in one module so app/bootstrap.py stays focused on the startup sequence
-rather than Qt controller construction details.
+Centralizes DataCenterController + PhotoListController + SettingsController
+wiring (thumbnail cache, generator, repositories, QSettings-backed user
+preferences store) in one module so app/bootstrap.py stays focused on the
+startup sequence rather than Qt controller construction details.
 
 Step 13: SettingsController is built here (not in MainWindow) so the QSettings
 adapter is constructed once per application lifetime and the controller can be
@@ -33,10 +33,10 @@ from photo_archiver.infrastructure.persistence.qsettings_user_settings_store imp
     QSettingsUserSettingsStore,
 )
 from photo_archiver.presentation.controllers import (
+    DataCenterController,
     DetectDuplicatesController,
     ExportController,
     PhotoListController,
-    ReviewController,
     SettingsController,
 )
 from photo_archiver.workers import QtWorkerExecutor
@@ -49,7 +49,7 @@ from photo_archiver.workers import QtWorkerExecutor
 class UIControllers:
     """UI-facing controllers assembled for runtime."""
 
-    review: ReviewController
+    data_center: DataCenterController
     photo_list: PhotoListController
     settings: SettingsController
     export: ExportController
@@ -93,7 +93,7 @@ def build_ui_controllers(
     settings: AppSettings,
     worker_executor: QtWorkerExecutor | None = None,
 ) -> UIControllers:
-    """Build ReviewController, PhotoListController, and SettingsController from runtime parts.
+    """Build DataCenterController, PhotoListController, and SettingsController from runtime parts.
 
     ThumbnailCache root is settings.output_root / "thumbnails" — falls back
     to a system temp dir when output_root is None so the UI still works in
@@ -116,11 +116,12 @@ def build_ui_controllers(
     _rebind_settings_service_to_qsettings(services.settings, settings)
 
     return UIControllers(
-        review=ReviewController(
-            services.review_recognition,  # type: ignore[arg-type]
-            repositories.recognition,
-            photo_repository=repositories.photos,
+        data_center=DataCenterController(
+            cluster_results=services.cluster_results,
+            folder_export=services.cluster_folder_export,
             person_repository=repositories.people,
+            photo_repository=repositories.photos,
+            executor=worker_executor,
         ),
         photo_list=PhotoListController(
             repositories.photos,

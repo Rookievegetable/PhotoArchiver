@@ -71,3 +71,32 @@ class RosterClusterStats:
     face_count: int
     matched_person_count: int
     unmatched_person_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovedClusterPhoto:
+    """数据处理中心：已终审簇内的一张成员照片（该簇内按 photo_id 去重）."""
+
+    photo_id: UUID
+    path: str
+    captured_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovedClusterView:
+    """数据处理中心：人工终审通过（最新决策行 status=confirmed）的簇.
+
+    ``person_name`` 由展示层经人员仓储解析后填充（服务层只透出 person_id，
+    保持本服务零人员仓储依赖）；人员已删时为 ``None``，展示回落「簇NN」。
+    """
+
+    cluster_id: UUID
+    ordinal: int
+    person_id: UUID | None
+    person_name: str | None
+    photos: tuple[ApprovedClusterPhoto, ...]
+
+    @property
+    def photo_count(self) -> int:
+        """Return the number of distinct member photos ready for export."""
+        return len(self.photos)

@@ -7,10 +7,10 @@ from photo_archiver.app.services import ApplicationServices
 from photo_archiver.application.ports import PluginContext
 from photo_archiver.infrastructure.config import AppSettings
 from photo_archiver.presentation.controllers import (
+    DataCenterController,
     DetectDuplicatesController,
     ExportController,
     PhotoListController,
-    ReviewController,
     SettingsController,
 )
 from photo_archiver.workers import QtWorkerExecutor
@@ -24,7 +24,7 @@ class ApplicationContext:
     repositories: ApplicationRepositories
     services: ApplicationServices
     worker_executor: QtWorkerExecutor
-    review_controller: ReviewController
+    data_center_controller: DataCenterController
     photo_list_controller: PhotoListController
     settings_controller: SettingsController
     export_controller: ExportController
