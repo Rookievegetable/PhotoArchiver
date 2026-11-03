@@ -915,17 +915,25 @@ class MainWindow(QMainWindow):
 
         数据处理中心与设置行：数据处理中心是真实页面（2.9.16 替代审核
         中心），进入即刷新簇树；设置行仍是触发项——回弹高亮使导航始终
-        镜像可见页面。
+        镜像可见页面。**先切页后刷新**：页面刷新失败绝不阻断导航本身
+        （2.9.16 实测教训——标签格式化异常曾把用户拦在概览页，导航高亮
+        与可见页面失配）。
         """
+        page = _NAV_ROW_TO_PAGE.get(row)
+        if page is not None:
+            self._pages.setCurrentIndex(page)
         if row == 3:  # 数据处理中心：进入页面即刷新已终审簇
-            self._data_processing_page.refresh()
+            try:
+                self._data_processing_page.refresh()
+            except Exception:  # noqa: BLE001 - 导航边界：刷新失败只报告不阻断
+                logger.exception("Data processing page refresh failed")
+                self._status_label.setText(
+                    self._status_label.text() + " · " + STATUS_REFRESH_FAILED
+                )
         if row == 5:  # 设置 → 模态对话框
             self._snap_nav_to_page()
             self._on_settings_clicked()
             return
-        page = _NAV_ROW_TO_PAGE.get(row)
-        if page is not None:
-            self._pages.setCurrentIndex(page)
         self._apply_nav_icons(row)
 
     def _apply_nav_icons(self, active_row: int) -> None:

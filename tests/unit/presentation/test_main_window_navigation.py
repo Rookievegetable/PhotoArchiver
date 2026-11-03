@@ -9,6 +9,7 @@ maintenance actions, and a task panel that stays visible on every page.
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
@@ -192,6 +193,78 @@ def test_data_processing_nav_switches_to_persistent_page(nav) -> None:
     assert window._nav_list.currentRow() == 3  # 页面行高亮驻留（不再回弹）
     assert window._data_processing_page.isVisible()
     refresh.assert_called_once()
+
+
+def _seed_confirmed_generation(context) -> None:
+    """Seed one clustering generation with one human-confirmed cluster."""
+    from datetime import datetime
+
+    from photo_archiver.domain import (
+        FaceBox, FaceCluster, FaceClusterMember, FaceClusterRun,
+        FaceEmbedding, FaceObservation, Photo, PhotoPath, RecognitionRun,
+        RunPhotoSnapshot,
+    )
+    from photo_archiver.domain.entities import Person
+    from photo_archiver.domain.entities.cluster_assignment import (
+        ASSIGNMENT_SOURCE_MANUAL, ClusterPersonAssignment,
+    )
+
+    repositories = context.repositories
+    run = RecognitionRun(parameters={})
+    repositories.recognition_runs.add_run(run)
+    person = Person(name="张三", roster_order=1)
+    repositories.people.add(person)
+    photo_id = uuid4()
+    # run_photos.photo_id 有 photos 外键——先落照片实体（SQLite 真库约束）。
+    photo = Photo(path=PhotoPath("photos/a.jpg"), folder_id=None,
+                  original_name="a.jpg")
+    photo.id = photo_id
+    repositories.photos.add(photo)
+    repositories.recognition_runs.add_run_photos(run.id, [
+        RunPhotoSnapshot(run.id, photo_id, "photos/a.jpg", datetime(2026, 1, 1)),
+    ])
+    observation = FaceObservation(
+        run_id=run.id, photo_id=photo_id, face_index=0, photo_face_count=1,
+        det_score=0.9, box=FaceBox(0, 0, 10, 10),
+        embedding=FaceEmbedding((1.0, 0.0)), scope_verdict="in_selected_scope",
+    )
+    repositories.face_observations.add_many([observation])
+    cluster_run = FaceClusterRun(recognition_run_id=run.id, algorithm_version="v1")
+    repositories.face_clusters.add_cluster_run(cluster_run)
+    cluster = FaceCluster(
+        cluster_run_id=cluster_run.id, run_id=run.id, ordinal=3,
+        member_count=1, sort_key="k3", first_captured_at=datetime(2026, 1, 1),
+    )
+    repositories.face_clusters.add_clusters([cluster])
+    repositories.face_clusters.add_members([
+        FaceClusterMember(cluster_id=cluster.id, observation_id=observation.id,
+                          confidence=0.9),
+    ])
+    repositories.cluster_assignments.add_assignments([
+        ClusterPersonAssignment(
+            cluster_id=cluster.id, person_id=person.id,
+            status="confirmed", source=ASSIGNMENT_SOURCE_MANUAL,
+        ),
+    ])
+
+
+def test_data_processing_nav_renders_confirmed_cluster_over_real_controller(nav):
+    """回归（2.9.16 实机"无法正常打开"）：导航切换不得被页面刷新异常阻断。
+
+    根因＝_run_label 误用 RecognitionRun 的 face_count（FaceClusterRun 是
+    member_count）——进入页面即 AttributeError，setCurrentIndex 被拦，导航
+    高亮与可见页面失配。本测试用真实控制器 + 真实仓储播种一条已终审代际，
+    断言：页面完成切换且树渲染出簇文件夹。
+    """
+    window = nav.window
+    _seed_confirmed_generation(window._context)
+    window._nav_list.setCurrentRow(3)
+    assert window._pages.currentIndex() == 3  # 切页不被刷新失败拦截
+    assert window._nav_list.currentRow() == 3
+    tree = window._data_processing_page._tree
+    assert tree.topLevelItemCount() == 1
+    assert "簇03" in tree.topLevelItem(0).text(0)
+    assert tree.topLevelItem(0).childCount() == 1
 
 
 def test_settings_nav_opens_dialog_and_snaps_back(nav, monkeypatch) -> None:

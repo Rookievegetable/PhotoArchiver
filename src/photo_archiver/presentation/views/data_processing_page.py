@@ -209,12 +209,17 @@ class DataProcessingPage(QWidget):
 
     @staticmethod
     def _run_label(run) -> str:
-        """Return the combo label for one generation（与照片库运行下拉同语言）."""
+        """Return the combo label for one generation（与照片库运行下拉同语言）.
+
+        注意实体差异：这里是 ``FaceClusterRun``（聚类代际），脸数用
+        ``member_count``——照片库下拉的 ``face_count`` 属 ``RecognitionRun``，
+        抄错字段曾在进入页面时抛 AttributeError 把导航拦在概览（2.9.16 实测）。
+        """
         return CLUSTER_PAGE_RUN_ENTRY.format(
             created_at=run.created_at.strftime("%Y-%m-%d %H:%M")
             if run.created_at is not None else "—",
             status=cluster_run_status_label(run.status),
-            faces=run.face_count,
+            faces=run.member_count,
         )
 
     def _reload_clusters(self) -> None:
