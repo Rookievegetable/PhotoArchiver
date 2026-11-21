@@ -1012,8 +1012,8 @@ class MainWindow(QMainWindow):
         self._update_bulk_bar()
         labels = {
             "import": text.WORKSPACE_NEXT_IMPORT, "scan": text.WORKSPACE_NEXT_SCAN,
-            "review": text.WORKSPACE_NEXT_REVIEW, "settings": text.WORKSPACE_NEXT_SETTINGS,
-            "model": text.WORKSPACE_NEXT_MODEL,
+            "review": text.WORKSPACE_NEXT_REVIEW, "archive": text.WORKSPACE_NEXT_ARCHIVE,
+            "settings": text.WORKSPACE_NEXT_SETTINGS, "model": text.WORKSPACE_NEXT_MODEL,
         }
         # DEC-07 按图推翻（单按钮）：feature 轴引导优先、archive 轴兜底——
         # 两轴 next_action 合流到一个主按钮；标签/属性/置灰机制零变化。
@@ -1039,6 +1039,7 @@ class MainWindow(QMainWindow):
             "review": lambda: self._nav_list.setCurrentRow(1),
             "settings": self._on_settings_clicked,
             "model": self._on_model_help_clicked,
+            "archive": self._on_archive_clicked,
         }
         handler = handlers.get(button.property("next_action"))
         if handler is not None:
@@ -1504,7 +1505,12 @@ class MainWindow(QMainWindow):
         单飞：控制器拒绝第二次提交（``runnable is None``）——拒因上状态栏，
         在飞任务不受影响。
         """
-        folder = QFileDialog.getExistingDirectory(self, DIALOG_SELECT_PHOTO_FOLDER)
+        import_root = self._settings_controller.load().default_import_path
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            DIALOG_SELECT_PHOTO_FOLDER,
+            str(import_root) if import_root is not None else "",
+        )
         if not folder:
             return
         runnable = self._scan_controller.scan_folder(Path(folder))
@@ -1530,8 +1536,12 @@ class MainWindow(QMainWindow):
         → 确认。确认 ≤500 行同步执行；>500 行提交 ConfirmImportTask 走 Worker
         （D6）。取消（reject）不写正式人员，且不提供草稿回看入口（P10/D6-A）。
         """
+        import_root = self._settings_controller.load().default_import_path
         path, _ = QFileDialog.getOpenFileName(
-            self, DIALOG_SELECT_PEOPLE_FILE, "", PEOPLE_FILE_FILTER
+            self,
+            DIALOG_SELECT_PEOPLE_FILE,
+            str(import_root) if import_root is not None else "",
+            PEOPLE_FILE_FILTER,
         )
         if not path:
             return
@@ -1583,14 +1593,17 @@ class MainWindow(QMainWindow):
         回调到页面（busy 释放同样经 coordinator 状态回调自动恢复）。
         """
         clusters = self._data_processing_page.current_clusters
-        if not clusters:
+        if not any(cluster.photo_count > 0 for cluster in clusters):
             QMessageBox.information(
                 self, text.DATA_CENTER_EXPORT_SUMMARY_TITLE,
                 text.DATA_CENTER_EXPORT_NOTHING,
             )
             return
+        export_root = self._settings_controller.load().default_export_path
         destination = QFileDialog.getExistingDirectory(
-            self, text.DATA_CENTER_EXPORT_PICK_TITLE,
+            self,
+            text.DATA_CENTER_EXPORT_PICK_TITLE,
+            str(export_root) if export_root is not None else "",
         )
         if not destination:
             return
@@ -1810,6 +1823,16 @@ class MainWindow(QMainWindow):
             person_id = axes.person_id if axes is not None else None
             captured_from = axes.captured_from if axes is not None else None
             captured_to = axes.captured_to if axes is not None else None
+            run_filter = getattr(self, "_library_run_filter_id", None)
+            run_photo_ids = (
+                set(
+                    self._context.services.list_recognition_runs.list_run_photo_ids(
+                        run_filter,
+                    )
+                )
+                if run_filter is not None
+                else None
+            )
             for key in ("pending", "approved", "rejected", "unmatched"):
                 if key == "unmatched":
                     criteria = PhotoSearchCriteria(
@@ -1821,7 +1844,15 @@ class MainWindow(QMainWindow):
                         person_id=person_id, match_status=MatchStatus(key),
                         captured_from=captured_from, captured_to=captured_to,
                     )
-                counts[key] = len(self._photo_list_controller.search_photos(criteria))
+                matches = self._photo_list_controller.search_photos(criteria)
+                counts[key] = (
+                    sum(
+                        photo.id is not None and photo.id in run_photo_ids
+                        for photo in matches
+                    )
+                    if run_photo_ids is not None
+                    else len(matches)
+                )
         except Exception:  # noqa: BLE001 - UI boundary: counts degrade, never block
             counts = {}
         self._filter_bar.set_status_counts(counts or None)
@@ -2099,15 +2130,24 @@ class MainWindow(QMainWindow):
         the Cancel toolbar action is enabled for the run and the cancelled
         terminal resets the UI and re-enables the export action.
         """
+        wall_photo_ids = tuple(self._photos_by_id)
+        has_wall_filter = (
+            bool(getattr(self, "_current_criteria_list", ()))
+            or self._library_run_filter_id is not None
+        )
+        criteria_summary = self._filter_bar.summary_text
+        if self._library_run_filter_id is not None:
+            criteria_summary = (
+                f"{criteria_summary} · {text.LIBRARY_RUN_FILTER_LABEL}"
+                f"{self._library_run_combo.currentText()}"
+            )
         dialog = ExportDialog(
             parent=self,
             active_criteria=self._current_criteria,
-            filtered_count=(
-                self._filter_bar.result_count
-                if self._current_criteria is not None
-                else None
-            ),
-            criteria_summary=self._filter_bar.summary_text,
+            filtered_count=self._filter_bar.result_count if has_wall_filter else None,
+            criteria_summary=criteria_summary,
+            filtered_photo_ids=wall_photo_ids if has_wall_filter else None,
+            default_output_root=self._settings_controller.load().default_export_path,
         )
         if not dialog.exec():
             return
@@ -2119,15 +2159,19 @@ class MainWindow(QMainWindow):
         self._progress.setValue(0)
         self._status_label.setText(STATUS_EXPORTING)
         scope = dialog.scope
-        # F5: the criteria snapshot rides only the FILTERED scope; ALL ignores
-        # it. Still, UI-side disable is just the first UX layer — the Service
-        # independently rejects FILTERED + None (Commit-2 invariant).
-        criteria = self._current_criteria if scope is ExportScope.FILTERED else None
+        # Desktop FILTERED exports use the immutable wall snapshot captured
+        # before the modal opened. This preserves multi-status unions and the
+        # recognition-run intersection instead of re-querying a lossy criteria.
+        photo_ids = (
+            wall_photo_ids
+            if scope is ExportScope.FILTERED and has_wall_filter
+            else None
+        )
         runnable = self._export_controller.export(
             output_path,
             scope=scope,
             format_name=dialog.format_name,
-            criteria=criteria,
+            photo_ids=photo_ids,
         )
         self._connect_task_signals(runnable, self._export_controller.connect_signals)
 

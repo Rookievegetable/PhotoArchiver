@@ -103,7 +103,7 @@ class _BlockingExportService:
         self.release = threading.Event()
         self.output_written: list[str] = []
 
-    def export(self, exporter, output_path, scope, criteria=None):  # noqa: ANN001
+    def export(self, exporter, output_path, scope, criteria=None, photo_ids=None):  # noqa: ANN001
         self.entered.set()
         self.release.wait(timeout=10)
         return str(output_path)

@@ -110,6 +110,53 @@ def test_refresh_replaces_feature_guidance_and_next_step(
     assert window._archive_action.toolTip() == text.WORKSPACE_ARCHIVE_READY.format(count=1)
 
 
+def test_completed_review_routes_next_step_to_archive(workspace):
+    window = workspace.window
+    window._nav_list.setCurrentRow(2)
+    workspace.state.value = replace(
+        READY,
+        pending_match_count=0,
+        pending_review_count=0,
+        archivable_count=1,
+    )
+    window._refresh_workspace_state()
+
+    assert window._next_step_button.property("next_action") == "archive"
+    assert window._next_step_button.text() == text.WORKSPACE_NEXT_ARCHIVE
+    assert window._next_step_button.toolTip() == text.WORKSPACE_ARCHIVE_READY.format(count=1)
+
+
+def test_completed_review_with_unavailable_root_routes_to_settings(workspace):
+    window = workspace.window
+    workspace.state.value = replace(
+        READY,
+        pending_match_count=0,
+        pending_review_count=0,
+        archive_root_available=False,
+    )
+    window._refresh_workspace_state()
+
+    assert window._next_step_button.property("next_action") == "settings"
+    assert window._next_step_button.toolTip() == text.WORKSPACE_ROOT_UNAVAILABLE
+
+
+def test_archive_next_button_invokes_existing_archive_entry(workspace, monkeypatch, qtbot):
+    window = workspace.window
+    workspace.state.value = replace(
+        READY,
+        pending_match_count=0,
+        pending_review_count=0,
+        archivable_count=1,
+    )
+    window._refresh_workspace_state()
+    archive = Mock()
+    monkeypatch.setattr(window, "_on_archive_clicked", archive)
+
+    qtbot.mouseClick(window._next_step_button, Qt.MouseButton.LeftButton)
+
+    archive.assert_called_once_with()
+
+
 def test_selection_clear_and_model_reset_only_render_cached_snapshot(workspace):
     window = workspace.window
     workspace.state.value = READY
@@ -244,6 +291,55 @@ def test_terminal_refresh_restores_latest_not_pre_task_action_state(
         assert window._archive_action.toolTip() == text.WORKSPACE_ROOT_UNAVAILABLE
         assert window._match_next_button.isVisible() and window._match_next_button.isEnabled()
         assert window._archive_next_button.isVisible() and window._archive_next_button.isEnabled()
+
+
+def test_scan_picker_uses_preferred_import_root(workspace, monkeypatch):
+    window = workspace.window
+    import_root = workspace.root / "incoming"
+    monkeypatch.setattr(
+        window._settings_controller,
+        "load",
+        lambda: SimpleNamespace(default_import_path=import_root),
+    )
+    picker = Mock(return_value="")
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", picker)
+
+    window._on_scan_clicked()
+
+    assert picker.call_args.args[2] == str(import_root)
+
+
+def test_people_import_picker_uses_preferred_import_root(workspace, monkeypatch):
+    window = workspace.window
+    import_root = workspace.root / "incoming"
+    monkeypatch.setattr(
+        window._settings_controller,
+        "load",
+        lambda: SimpleNamespace(default_import_path=import_root),
+    )
+    picker = Mock(return_value=("", ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", picker)
+
+    window._on_import_clicked()
+
+    assert picker.call_args.args[2] == str(import_root)
+
+
+def test_cluster_export_picker_uses_preferred_export_root(workspace, monkeypatch):
+    window = workspace.window
+    export_root = workspace.root / "exports"
+    monkeypatch.setattr(
+        window._settings_controller,
+        "load",
+        lambda: SimpleNamespace(default_export_path=export_root),
+    )
+    window._data_processing_page._clusters = [SimpleNamespace(photo_count=1)]
+    picker = Mock(return_value="")
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", picker)
+
+    window._on_data_export_clicked()
+
+    assert picker.call_args.args[2] == str(export_root)
 
 
 def test_feature_next_button_routes_to_folder_picker(workspace, monkeypatch, qtbot):

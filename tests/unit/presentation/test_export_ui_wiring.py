@@ -15,6 +15,8 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 from photo_archiver.application.dtos.export import ExportScope
 from photo_archiver.application.services.export_service import ExportService
@@ -75,6 +77,8 @@ class _FakeExportDialog:
         scope: ExportScope | None = None,
         format_name: str = "csv",
         active_criteria: PhotoSearchCriteria | None = None,
+        filtered_photo_ids=None,
+        default_output_root: Path | None = None,
     ) -> None:
         self.parent = parent
         self._accepted = accepted
@@ -82,6 +86,8 @@ class _FakeExportDialog:
         self._scope = scope if scope is not None else ExportScope.FILTERED
         self._format_name = format_name
         self.active_criteria = active_criteria
+        self.filtered_photo_ids = filtered_photo_ids
+        self.default_output_root = default_output_root
 
     def exec(self) -> int:
         """Return 1 (accepted) or 0 (rejected) like QDialog.DialogCode."""
@@ -142,6 +148,8 @@ def _stub_export(
             scope=scope,
             format_name=format_name,
             active_criteria=active_criteria,
+            filtered_photo_ids=kwargs.get("filtered_photo_ids"),
+            default_output_root=kwargs.get("default_output_root"),
         )
         created.append(dialog)
         return dialog
@@ -150,13 +158,14 @@ def _stub_export(
     monkeypatch.setattr(
         window._export_controller,
         "export",
-        lambda output_path, scope=ExportScope.ALL, format_name=None, criteria=None: (
+        lambda output_path, scope=ExportScope.ALL, format_name=None, criteria=None, photo_ids=None: (
             calls.append(
                 {
                     "path": output_path,
                     "scope": scope,
                     "format": format_name,
                     "criteria": criteria,
+                    "photo_ids": photo_ids,
                 }
             )
             or runnable
@@ -184,6 +193,20 @@ def test_rejected_dialog_does_not_submit_and_keeps_action_enabled(qtbot, tmp_pat
     assert window._status_label.text() == "就绪"  # flow never started
 
 
+def test_export_dialog_receives_preferred_output_root(qtbot, tmp_path, monkeypatch) -> None:
+    window = _make_window(qtbot, tmp_path)
+    monkeypatch.setattr(
+        window._settings_controller,
+        "load",
+        lambda: SimpleNamespace(default_export_path=tmp_path),
+    )
+    _, _, created = _stub_export(window, monkeypatch, accepted=False)
+
+    window._export_action.trigger()
+
+    assert created[0].default_output_root == tmp_path
+
+
 def test_accepted_dialog_submits_scope_format_and_disables_action(qtbot, tmp_path, monkeypatch) -> None:
     """An accepted dialog forwards scope/format and locks the action for the run."""
     window = _make_window(qtbot, tmp_path)
@@ -198,6 +221,7 @@ def test_accepted_dialog_submits_scope_format_and_disables_action(qtbot, tmp_pat
             "scope": ExportScope.FILTERED,
             "format": "csv",
             "criteria": None,
+            "photo_ids": None,
         }
     ]
     assert dialog.parent is window  # dialog is parented to the MainWindow
@@ -290,6 +314,7 @@ def test_running_action_disabled_prevents_duplicate_submission(qtbot, tmp_path, 
             "scope": ExportScope.FILTERED,
             "format": "csv",
             "criteria": None,
+            "photo_ids": None,
         }
     ]
 
@@ -382,8 +407,8 @@ def test_reenabled_action_permits_second_export(qtbot, tmp_path, monkeypatch) ->
     monkeypatch.setattr(
         window._export_controller,
         "export",
-        lambda output_path, scope, format_name, criteria=None: (
-            calls.append((output_path, scope, format_name, criteria))
+        lambda output_path, scope, format_name, criteria=None, photo_ids=None: (
+            calls.append((output_path, scope, format_name, criteria, photo_ids))
             or runnables.append(_make_runnable())
             or runnables[-1]
         ),
@@ -440,8 +465,14 @@ def test_export_dialog_filtered_requires_active_criteria(qtbot, tmp_path) -> Non
     assert without_criteria._scope_radios[ExportScope.FILTERED].isEnabled() is False
     assert (
         without_criteria._scope_radios[ExportScope.FILTERED].toolTip()
-        == "请先在筛选栏设置筛选条件，再启用此范围。"
+        == "请先在照片库设置筛选条件或选择特征批次，再启用此范围。"
     )
+
+    empty_wall = ExportDialog(parent=window, filtered_photo_ids=())
+    qtbot.addWidget(empty_wall)
+    assert empty_wall._scope_radios[ExportScope.FILTERED].isEnabled() is True
+    empty_wall._scope_radios[ExportScope.FILTERED].setChecked(True)
+    assert "0 张照片" in empty_wall._filtered_hint.text()
 
 
 def test_export_dialog_current_batch_is_removed_from_user_ui(qtbot, tmp_path) -> None:
@@ -494,24 +525,27 @@ def test_export_dialog_all_always_enabled(qtbot, tmp_path) -> None:
     assert dialog.scope is ExportScope.ALL  # still the default
 
 
-def test_export_forwards_criteria_by_scope(qtbot, tmp_path, monkeypatch) -> None:
-    """F5: ALL → criteria=None; FILTERED → the held _current_criteria snapshot.â†©
-
-    The held criteria is forwarded verbatim into controller.export — proving the wiring
-    passes the criteria snapshot (not a copied photo list).
-    """
+def test_export_forwards_wall_snapshot_by_scope(qtbot, tmp_path, monkeypatch) -> None:
+    """FILTERED uses the captured wall ids; ALL never carries a selector."""
     window = _make_window(qtbot, tmp_path)
     held = PhotoSearchCriteria(match_status=MatchStatus.PENDING)
+    photo_id = uuid4()
     window._current_criteria = held
+    window._current_criteria_list = (held,)
+    window._photos_by_id = {photo_id: object()}
 
-    calls, first_runnable, _ = _stub_export(window, monkeypatch, scope=ExportScope.FILTERED)
+    calls, first_runnable, created = _stub_export(
+        window, monkeypatch, scope=ExportScope.FILTERED,
+    )
     window._export_action.trigger()
     assert calls == [{
         "path": Path("export.csv"),
         "scope": ExportScope.FILTERED,
         "format": "csv",
-        "criteria": held,
+        "criteria": None,
+        "photo_ids": (photo_id,),
     }]
+    assert created[0].filtered_photo_ids == (photo_id,)
 
     calls2, _, _ = _stub_export(window, monkeypatch, scope=ExportScope.ALL)
     first_runnable.signals.completed.emit(TaskCompleted("export", "task_1"))
@@ -522,6 +556,7 @@ def test_export_forwards_criteria_by_scope(qtbot, tmp_path, monkeypatch) -> None
         "scope": ExportScope.ALL,
         "format": "csv",
         "criteria": None,
+        "photo_ids": None,
     }]
 
 

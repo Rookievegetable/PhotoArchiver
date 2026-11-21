@@ -6,6 +6,7 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from pathlib import Path
+from unittest.mock import Mock
 
 from PySide6.QtWidgets import QDialog
 
@@ -103,6 +104,7 @@ def test_settings_dialog_shows_language_out_of_scope_hint(qtbot) -> None:
     dialog.show()
     qtbot.waitExposed(dialog)
     assert dialog._language_hint.text() == SETTINGS_LANGUAGE_HINT
+    assert not dialog._language_combo.isEnabled()
     dialog.close()
 
 
@@ -141,3 +143,27 @@ def test_settings_dialog_archive_root_collects_empty_as_none(qtbot) -> None:
     assert dialog._archive_root_edit.text() == ""
     assert dialog._collect_preferences().archive_root is None
     dialog.close()
+
+
+def test_theme_change_save_announces_restart_without_applying_theme(qtbot, monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+    from photo_archiver.presentation import ui_text as text
+
+    store = InMemoryUserSettingsStore(UserPreferences(theme="light"))
+    dialog = SettingsDialog(SettingsController(SettingsService(store, None)))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitExposed(dialog)
+    dark_index = dialog._theme_combo.findData("dark")
+    dialog._theme_combo.setCurrentIndex(dark_index)
+    notice = Mock()
+    monkeypatch.setattr(QMessageBox, "information", notice)
+
+    dialog._on_save()
+
+    assert store.load().theme == "dark"
+    notice.assert_called_once_with(
+        dialog,
+        text.SETTINGS_THEME_RESTART_TITLE,
+        text.SETTINGS_THEME_RESTART_MESSAGE,
+    )

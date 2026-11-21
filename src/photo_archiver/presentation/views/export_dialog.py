@@ -12,6 +12,7 @@ photo wall would show for the same filter.
 """
 
 from pathlib import Path
+from uuid import UUID
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -86,6 +87,7 @@ class ExportDialog(QDialog):
         active_criteria: PhotoSearchCriteria | None = None,
         filtered_count: int | None = None,
         criteria_summary: str = "",
+        filtered_photo_ids: tuple[UUID, ...] | None = None,
     ) -> None:
         """Initialize the dialog with an optional default output root.
 
@@ -98,6 +100,8 @@ class ExportDialog(QDialog):
                 window's last query); shown with the FILTERED scope (Batch 6).
             criteria_summary: Human-readable summary of the active criteria;
                 shown with the FILTERED scope (Batch 6).
+            filtered_photo_ids: Immutable snapshot of the current photo wall.
+                An empty tuple is a valid empty result and never falls back to ALL.
         """
         super().__init__(parent)
         self.setWindowTitle(EXPORT_DIALOG_TITLE)
@@ -107,6 +111,7 @@ class ExportDialog(QDialog):
         self._active_criteria = active_criteria
         self._filtered_count = filtered_count
         self._criteria_summary = criteria_summary
+        self._filtered_photo_ids = filtered_photo_ids
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -127,7 +132,7 @@ class ExportDialog(QDialog):
                 # criteria-less FILTERED export would silently behave as ALL —
                 # the UI disables it (first UX layer); the Service errors on
                 # FILTERED + None criteria (deeper invariant, Commit-2).
-                if self._active_criteria is None:
+                if self._active_criteria is None and self._filtered_photo_ids is None:
                     radio.setEnabled(False)
                     radio.setToolTip(_NO_ACTIVE_CRITERIA_HINT)
             self._scope_radios[scope] = radio
@@ -174,14 +179,17 @@ class ExportDialog(QDialog):
     def _update_scope_hint(self) -> None:
         """Show the criteria summary + expected count beside the FILTERED scope."""
         filtered_active = self._scope_radios[ExportScope.FILTERED].isChecked()
-        has_criteria = self._active_criteria is not None
-        self._filtered_hint.setVisible(filtered_active and has_criteria)
-        if filtered_active and has_criteria:
-            count_text = (
-                str(self._filtered_count)
-                if self._filtered_count is not None
-                else "—"
+        has_snapshot = (
+            self._active_criteria is not None or self._filtered_photo_ids is not None
+        )
+        self._filtered_hint.setVisible(filtered_active and has_snapshot)
+        if filtered_active and has_snapshot:
+            count = (
+                len(self._filtered_photo_ids)
+                if self._filtered_photo_ids is not None
+                else self._filtered_count
             )
+            count_text = str(count) if count is not None else "—"
             self._filtered_hint.setText(EXPORT_FILTERED_SUMMARY.format(
                 summary=self._criteria_summary or "—", count=count_text,
             ))

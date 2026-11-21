@@ -95,11 +95,13 @@ _CACHE_KEY_PREFIX = "photo-thumbnail:"
 
 
 def name_color(palette: QPalette, selected: bool) -> QColor:
-    """Return the filename color: HighlightedText when selected, else Text."""
-    role = (
-        palette.ColorRole.HighlightedText if selected else palette.ColorRole.Text
-    )
-    return palette.color(role)
+    """Keep filenames on the card's Text role in both selection states.
+
+    Selection is already conveyed by the thumbnail stroke and check badge. The
+    filename is painted on the Base card, not on a Highlight-filled rectangle;
+    using HighlightedText here can therefore become white-on-white.
+    """
+    return palette.color(palette.ColorRole.Text)
 
 
 class PhotoThumbnailDelegate(QStyledItemDelegate):

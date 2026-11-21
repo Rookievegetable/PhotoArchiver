@@ -90,6 +90,33 @@ class PhotoRepository(Protocol):
             then ``id`` for stable presentation. Empty when no photo matches.
         """
 
+    def list_by_ids(self, photo_ids: Sequence[UUID]) -> list[Photo]:
+        """Return the photos with the given ids, preserving input order.
+
+        FILTERED-export id-snapshot channel（显式 ``photo_ids`` 快照）：把调用方
+        持有的 id 列表解析为 ``Photo`` 聚合，**不经过** ``search`` 重查。契约：
+
+            dedupe      — 重复输入 id 不得产生重复行（IN 子句语义）；
+            input order — 结果按（去重后的）输入顺序返回，而非存储顺序；
+            missing     — 库中不存在的 id 静默忽略（快照解析幂等）；
+            empty       — 空输入直接返回 ``[]``，不发起查询。
+
+        Default implementation loops ``find_by_id``，最小实现（测试替身）无需
+        改动即继承（``add_many`` / ``list_by_photo_ids`` 默认实现先例）。
+        SQL-backed repositories SHOULD override with a chunked IN-clause
+        push-down（见 ``SQLitePhotoRepository.list_by_ids``）。
+        """
+        photos: list[Photo] = []
+        seen_photo_ids: set[UUID] = set()
+        for photo_id in photo_ids:
+            if photo_id in seen_photo_ids:
+                continue
+            seen_photo_ids.add(photo_id)
+            photo = self.find_by_id(photo_id)
+            if photo is not None:
+                photos.append(photo)
+        return photos
+
     def list_duplicate_groups(self) -> list[list[Photo]]:
         """Return groups of photos sharing the same non-null content hash.
 

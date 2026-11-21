@@ -68,6 +68,8 @@ from photo_archiver.presentation.ui_text import (
     SETTINGS_SAVE_HINT,
     SETTINGS_THEME_CHOICES,
     SETTINGS_THEME_LABEL,
+    SETTINGS_THEME_RESTART_MESSAGE,
+    SETTINGS_THEME_RESTART_TITLE,
     SETTINGS_THRESHOLD_LABEL,
     SETTINGS_USE_SYSTEM_DEFAULT,
     SETTINGS_LANGUAGE_HINT,
@@ -130,8 +132,9 @@ class SettingsDialog(QDialog):
         self._language_combo = QComboBox(self)
         for label, value in SETTINGS_LANGUAGE_CHOICES:
             self._language_combo.addItem(label, value)
-        # ADR-036 D8'：语言占位控件保留但不实装——明示 Out-of-Scope，避免
-        # 用户误以为切换即时生效（translations.py 仅装中文基础翻译）。
+        self._language_combo.setEnabled(False)
+        # ADR-036 D8'：语言占位控件保留但不实装——禁用并明示，避免
+        # 用户误以为切换已经生效；原偏好值仍会随其他设置原样回写。
         self._language_hint = QLabel(SETTINGS_LANGUAGE_HINT, self)
         self._language_hint.setWordWrap(True)
 
@@ -284,4 +287,11 @@ class SettingsDialog(QDialog):
                 self._controller.format_validation_error(exc),
             )
             return
+        if self._preferences is not None and candidate.theme != self._preferences.theme:
+            QMessageBox.information(
+                self,
+                SETTINGS_THEME_RESTART_TITLE,
+                SETTINGS_THEME_RESTART_MESSAGE,
+            )
+        self._preferences = candidate
         self.accept()

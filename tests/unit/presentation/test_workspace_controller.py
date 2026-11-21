@@ -43,6 +43,8 @@ READY = WorkspaceStatus(
     # 任务书 §3：缺特征照片由下一次扫描按增量规则补齐——下一步指向扫描。
     ({"pending_match_count": 0},
      ActionGuidance(True, text.WORKSPACE_FEATURES_READY, "review")),
+    ({"pending_match_count": 0, "pending_review_count": 0},
+     ActionGuidance(True, text.WORKSPACE_FEATURES_READY)),
 ])
 def test_feature_prerequisite_matrix(changes, expected):
     query = Mock()
@@ -59,7 +61,7 @@ def test_feature_prerequisite_matrix(changes, expected):
     ({"archive_root_available": False},
      ActionGuidance(False, text.WORKSPACE_ROOT_UNAVAILABLE, "settings")),
     ({"archivable_count": 0}, ActionGuidance(False, text.WORKSPACE_ARCHIVE_EMPTY, "review")),
-    ({}, ActionGuidance(True, text.WORKSPACE_ARCHIVE_READY.format(count=1))),
+    ({}, ActionGuidance(True, text.WORKSPACE_ARCHIVE_READY.format(count=1), "archive")),
 ])
 def test_archive_prerequisite_matrix(changes, expected):
     controller = WorkspaceController(Mock(execute=Mock(return_value=replace(READY, **changes))))

@@ -38,7 +38,7 @@ def test_cli_writes_guidance_to_stderr_and_exits_2(
     database_path = tmp_path / "photo_archiver.db"
     error = CorruptedDatabaseError(database_path, ["failed to read page 2"])
 
-    def fail_bootstrap() -> object:
+    def fail_bootstrap(*args: object, **kwargs: object) -> object:
         raise error
 
     monkeypatch.setattr(main_module, "bootstrap_application", fail_bootstrap)
@@ -61,7 +61,7 @@ def test_gui_shows_dialog_instead_of_traceback(
     error = CorruptedDatabaseError(tmp_path / "photo_archiver.db", ["issue-x"])
     captured: dict[str, str] = {}
 
-    def fail_bootstrap() -> object:
+    def fail_bootstrap(*args: object, **kwargs: object) -> object:
         raise error
 
     def fake_dialog(message: str) -> None:
@@ -95,7 +95,7 @@ def test_gui_startup_survives_backup_failure(
         def run(self) -> int:
             return 0
 
-    def succeed_bootstrap() -> object:
+    def succeed_bootstrap(*args: object, **kwargs: object) -> object:
         return object()
 
     def fail_backup(database_path) -> None:

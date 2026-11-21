@@ -157,6 +157,7 @@ def thumbnail_cache_root(settings: AppSettings) -> Path:
 def build_application_services(
     repositories: ApplicationRepositories,
     settings: AppSettings,
+    settings_service: SettingsService | None = None,
 ) -> ApplicationServices:
     """Build application services using runtime repositories and adapters.
 
@@ -173,6 +174,15 @@ def build_application_services(
     CI contexts work without a Qt runtime; ``app/ui_assembly.py`` re-binds the
     desktop UI's service to a ``QSettingsUserSettingsStore`` after QSettings
     becomes available.
+
+    Desktop injection: when ``settings_service`` is provided (GUI entry point
+    builds a QSettings-backed one BEFORE this assembly), its ``load()`` forms a
+    one-shot startup snapshot — ``match_threshold`` drives ``CosinePersonMatcher``
+    and ``max_workers`` drives ``MatchPersonsService`` / ``RunRecognitionService``.
+    The recognition services capture plain numbers, never the settings service
+    itself, so later preference saves can never hot-update in-flight services.
+    Without injection the ``AppSettings`` values are used exactly as before
+    (CLI / CI / tests keep their AppSettings fallback).
 
     Model pack availability: ``InsightFaceLoader`` raises ``ModelPackMissing``
     when the model directory is absent or empty. We catch that and construct a
@@ -303,11 +313,28 @@ def build_application_services(
         repositories.import_batches,
         run_repository=repositories.recognition_runs,
     )
-    settings_service = SettingsService(
-        user_settings_store=InMemoryUserSettingsStore(),
-        system_settings=None,
+    injected_settings_service = settings_service is not None
+    if settings_service is None:
+        settings_service = SettingsService(
+            user_settings_store=InMemoryUserSettingsStore(),
+            system_settings=None,
+        )
+    # 启动快照：识别服务装配前固化一次——注入路径取用户偏好 load()，
+    # 未注入路径保持 AppSettings 回退（CLI/CI/测试现状不变）。快照固化为
+    # 普通数值：识别服务不持有偏好服务引用，运行中保存偏好绝不热更新在飞服务。
+    if injected_settings_service:
+        preferences_snapshot = settings_service.load()
+        effective_match_threshold = preferences_snapshot.match_threshold
+        effective_max_workers = preferences_snapshot.max_workers
+    else:
+        effective_match_threshold = settings.match_threshold
+        effective_max_workers = settings.max_workers
+    match_service, run_recognition_service = _build_recognition_services(
+        repositories,
+        settings,
+        match_threshold=effective_match_threshold,
+        max_workers=effective_max_workers,
     )
-    match_service, run_recognition_service = _build_recognition_services(repositories, settings)
     scan_and_register_service = ScanAndRegisterPhotosService(
         scanner,
         repositories.folders,
@@ -537,8 +564,16 @@ def build_application_services(
 def _build_recognition_services(
     repositories: ApplicationRepositories,
     settings: AppSettings,
+    match_threshold: float,
+    max_workers: int,
 ) -> tuple[MatchPersonsService, RunRecognitionService | None]:
-    """Build both recognition pipelines from one model-pack probe/load."""
+    """Build both recognition pipelines from one model-pack probe/load.
+
+    ``match_threshold`` / ``max_workers`` arrive as the effective startup
+    snapshot (injected user preferences, else AppSettings) chosen by
+    ``build_application_services`` — this builder never reads preferences
+    itself so the snapshot is formed at exactly one point.
+    """
     from photo_archiver.ai import InsightFaceDetector, InsightFaceRecognizer
     from photo_archiver.ai.similarity_matcher import CosinePersonMatcher
     from photo_archiver.infrastructure.ai import InsightFaceLoader
@@ -556,14 +591,14 @@ def _build_recognition_services(
     analysis = loader.load()
     detector = InsightFaceDetector(analysis)
     recognizer = InsightFaceRecognizer(analysis)
-    matcher = CosinePersonMatcher(threshold=settings.match_threshold)
+    matcher = CosinePersonMatcher(threshold=match_threshold)
     match_service = MatchPersonsService(
         detector=detector,
         recognizer=recognizer,
         matcher=matcher,
         face_embedding_repository=repositories.face_embeddings,
         recognition_repository=repositories.recognition,
-        max_workers=settings.max_workers,
+        max_workers=max_workers,
     )
     run_service = RunRecognitionService(
         detector=detector,
@@ -573,7 +608,7 @@ def _build_recognition_services(
         recognition_run_repository=repositories.recognition_runs,
         face_observation_repository=repositories.face_observations,
         photo_repository=repositories.photos,
-        max_workers=settings.max_workers,
+        max_workers=max_workers,
     )
     return match_service, run_service
 

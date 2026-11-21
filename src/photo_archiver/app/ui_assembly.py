@@ -87,11 +87,30 @@ class _AppSettingsSystemSettings(SystemSettings):
         return self._settings.max_workers
 
 
+def build_desktop_settings_service(app_settings: AppSettings) -> SettingsService:
+    """Build the QSettings-backed SettingsService for the desktop entry point.
+
+    Called by the GUI entry (``main.py``) BEFORE ``bootstrap_application``
+    assembles services so ``UserPreferences.match_threshold`` / ``max_workers``
+    form a startup snapshot that drives ``CosinePersonMatcher``,
+    ``MatchPersonsService``, ``RunRecognitionService``, and the
+    ``QtWorkerExecutor``. QSettings organization / application naming stays
+    centralized here, mirroring the rebind path below. CLI / CI / tests never
+    call this and keep the InMemory + AppSettings fallback.
+    """
+    qsettings = QSettings(DEFAULT_APP_NAME, app_settings.app_name)
+    return SettingsService(
+        user_settings_store=QSettingsUserSettingsStore(qsettings),
+        system_settings=_AppSettingsSystemSettings(app_settings),
+    )
+
+
 def build_ui_controllers(
     services: ApplicationServices,
     repositories: ApplicationRepositories,
     settings: AppSettings,
     worker_executor: QtWorkerExecutor | None = None,
+    rebind_settings_store: bool = True,
 ) -> UIControllers:
     """Build DataCenterController, PhotoListController, and SettingsController from runtime parts.
 
@@ -104,6 +123,10 @@ def build_ui_controllers(
     the desktop runtime persists user overrides in the platform-native
     location. The service instance identity is preserved so any caller that
     already captured ``services.settings`` sees the rebound store.
+
+    ``rebind_settings_store=False`` skips the rebind for callers that already
+    injected a QSettings-backed SettingsService into bootstrap (desktop GUI
+    entry point) — the store is then already correct and must not be rebuilt.
     """
     thumbnail_cache = ThumbnailCache(thumbnail_cache_root(settings))
     thumbnail_generator = PillowThumbnailGenerator(
@@ -113,7 +136,8 @@ def build_ui_controllers(
         max_image_pixels=settings.max_image_pixels,
     )
 
-    _rebind_settings_service_to_qsettings(services.settings, settings)
+    if rebind_settings_store:
+        _rebind_settings_service_to_qsettings(services.settings, settings)
 
     return UIControllers(
         data_center=DataCenterController(

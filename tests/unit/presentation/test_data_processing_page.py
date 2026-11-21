@@ -199,3 +199,44 @@ def test_run_combo_requery_defaults_to_newest(page, controller):
     controller.list_approved_clusters.assert_called_with(newest.id)
     page._run_combo.setCurrentIndex(1)
     controller.list_approved_clusters.assert_called_with(older.id)
+
+
+def test_refresh_reloads_generations_after_initial_empty_placeholder(page, controller):
+    run = Mock(id=uuid4())
+    page.refresh()
+    assert page._run_combo.currentData() is None
+
+    controller.list_runs.return_value = [run]
+    controller.list_approved_clusters.return_value = [_cluster(1, "甲", 1)]
+    page.refresh()
+
+    assert page._run_combo.count() == 1
+    assert page._run_combo.currentData() == run.id
+    assert page._views.currentIndex() == 0
+    assert controller.list_runs.call_count == 2
+
+
+def test_refresh_preserves_existing_generation_selection(page, controller):
+    newest, older = Mock(id=uuid4()), Mock(id=uuid4())
+    controller.list_runs.return_value = [newest, older]
+    controller.list_approved_clusters.return_value = [_cluster(1, "甲", 1)]
+    page.refresh()
+    page._run_combo.setCurrentIndex(1)
+
+    page.refresh()
+
+    assert page._run_combo.currentData() == older.id
+    controller.list_approved_clusters.assert_called_with(older.id)
+
+
+def test_zero_photo_cluster_cannot_be_exported_after_busy_release(page, controller):
+    controller.list_runs.return_value = [Mock(id=uuid4())]
+    controller.list_approved_clusters.return_value = [_cluster(1, "甲", 0)]
+    page.refresh()
+    assert not page._export_button.isEnabled()
+
+    page.set_busy(True)
+    page.set_busy(False)
+    page._on_export_clicked()
+
+    assert not page._export_button.isEnabled()

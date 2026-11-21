@@ -240,6 +240,44 @@ class SQLitePhotoRepository(PhotoRepository):
             rows = connection.execute(sql, tuple(params)).fetchall()
         return [photo_from_row(row) for row in rows]
 
+    def list_by_ids(self, photo_ids: Sequence[UUID]) -> list[Photo]:
+        """Return the photos with the given ids, preserving input order.
+
+        FILTERED-export id-snapshot push-down：500 参数分块 IN 查询（ADR-029
+        先例，与 ``remove`` 同一分块常量）。分块查询各自按 ``created_at, id``
+        序返回，不能直接拼接——收集后按（去重后的）输入顺序恢复结果，与
+        Protocol 默认实现契约一致：重复 id 不重复、缺失 id 忽略、空输入
+        不开连接直接返回 ``[]``。
+        """
+        if not photo_ids:
+            return []
+        by_id: dict[UUID, Photo] = {}
+        with self._connection_provider.connect() as connection:
+            for chunk_start in range(0, len(photo_ids), _SQLITE_PARAMETER_CHUNK):
+                chunk = [
+                    str(pid)
+                    for pid in photo_ids[chunk_start : chunk_start + _SQLITE_PARAMETER_CHUNK]
+                ]
+                placeholders = ", ".join("?" for _ in chunk)
+                rows = connection.execute(
+                    f"SELECT * FROM photos WHERE id IN ({placeholders})",
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    photo = photo_from_row(row)
+                    if photo.id is not None:
+                        by_id[photo.id] = photo
+        ordered: list[Photo] = []
+        seen_photo_ids: set[UUID] = set()
+        for photo_id in photo_ids:
+            if photo_id in seen_photo_ids:
+                continue
+            seen_photo_ids.add(photo_id)
+            resolved = by_id.get(photo_id)
+            if resolved is not None:
+                ordered.append(resolved)
+        return ordered
+
     def list_duplicate_groups(self) -> list[list[Photo]]:
         """Return groups of photos sharing the same non-null content hash.
 

@@ -7,7 +7,7 @@ from typing import Literal, Protocol
 from photo_archiver.application.dtos.workspace import ModelAvailability, WorkspaceStatus
 from photo_archiver.presentation import ui_text as text
 
-NextAction = Literal["import", "scan", "review", "settings", "model"]
+NextAction = Literal["import", "scan", "review", "settings", "model", "archive"]
 
 
 class WorkspaceQuery(Protocol):
@@ -60,7 +60,9 @@ class WorkspaceController:
                 True, text.WORKSPACE_MATCH_READY.format(count=status.pending_match_count),
                 "scan",
             )
-        return ActionGuidance(True, text.WORKSPACE_FEATURES_READY, "review")
+        if status.pending_review_count:
+            return ActionGuidance(True, text.WORKSPACE_FEATURES_READY, "review")
+        return ActionGuidance(True, text.WORKSPACE_FEATURES_READY)
 
     def archive_guidance(self) -> ActionGuidance:
         """Keep root setup reachable even before there are approved photos."""
@@ -71,7 +73,11 @@ class WorkspaceController:
             return ActionGuidance(False, text.WORKSPACE_ROOT_UNAVAILABLE, "settings")
         if not status.archivable_count:
             return ActionGuidance(False, text.WORKSPACE_ARCHIVE_EMPTY, "review")
-        return ActionGuidance(True, text.WORKSPACE_ARCHIVE_READY.format(count=status.archivable_count))
+        return ActionGuidance(
+            True,
+            text.WORKSPACE_ARCHIVE_READY.format(count=status.archivable_count),
+            "archive",
+        )
 
     def review_guidance(self) -> ActionGuidance:
         """Overview step-4 detail only（审核队列已随 2.9.16 移除）.

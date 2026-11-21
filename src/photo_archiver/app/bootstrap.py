@@ -10,6 +10,7 @@ from photo_archiver.app.context import ApplicationContext
 from photo_archiver.app.repositories import build_sqlite_repositories
 from photo_archiver.app.services import build_application_services
 from photo_archiver.app.ui_assembly import build_ui_controllers
+from photo_archiver.application import SettingsService
 from photo_archiver.application.ports import PluginContext
 from photo_archiver.application.services import PluginContextService
 from photo_archiver.infrastructure.config import AppSettings
@@ -104,11 +105,21 @@ def legacy_database_migration_hints(settings: AppSettings) -> list[str]:
     ]
 
 
-def bootstrap_application(settings: AppSettings | None = None) -> ApplicationContext:
+def bootstrap_application(
+    settings: AppSettings | None = None,
+    settings_service: SettingsService | None = None,
+) -> ApplicationContext:
     """Load settings, initialize logging, and build the application context.
 
     Args:
         settings: Optional pre-loaded settings, mainly for tests.
+        settings_service: Optional pre-built user-preferences service (the
+            desktop entry point injects a QSettings-backed one BEFORE service
+            assembly so ``UserPreferences.match_threshold`` / ``max_workers``
+            form the startup snapshot that drives the recognition services and
+            the Qt worker executor). When ``None`` (CLI / CI / tests) an
+            ``InMemoryUserSettingsStore``-backed service is assembled and
+            ``AppSettings`` remains the fallback — no real QSettings is read.
 
     Returns:
         Application context used to construct the desktop application.
@@ -135,7 +146,9 @@ def bootstrap_application(settings: AppSettings | None = None) -> ApplicationCon
         verify_database_integrity(resolved_settings.database_path)
         repositories = build_sqlite_repositories(resolved_settings.database_path)
         run_alembic_migrations(resolved_settings.database_path)
-        services = build_application_services(repositories, resolved_settings)
+        services = build_application_services(
+            repositories, resolved_settings, settings_service
+        )
     except sqlite3.DatabaseError as error:
         # 防御纵深：quick_check 漏过的 SQLite 层失败（user_version PRAGMA /
         # 迁移中的 file is not a database 等）归一为同一友好失败类型。
@@ -152,8 +165,22 @@ def bootstrap_application(settings: AppSettings | None = None) -> ApplicationCon
             resolved_settings.database_path,
         )
         raise
-    worker_executor = QtWorkerExecutor()
-    ui_controllers = build_ui_controllers(services, repositories, resolved_settings, worker_executor)
+    if settings_service is not None:
+        # GUI 注入路径：桌面执行器与识别服务使用同一 max_workers 启动快照
+        # （既有构造能力：作用于全局 QThreadPool；专用批量终审池不受影响）。
+        worker_executor = QtWorkerExecutor(max_workers=settings_service.load().max_workers)
+    else:
+        # 未注入（CLI/CI/测试）：保持现状——不触碰全局线程池容量。
+        worker_executor = QtWorkerExecutor()
+    ui_controllers = build_ui_controllers(
+        services,
+        repositories,
+        resolved_settings,
+        worker_executor,
+        # 注入的偏好服务已是 QSettings-backed：跳过再次重绑（避免重复构造
+        # QSettings/适配器）；未注入路径保留 InMemory → QSettings 重绑现状。
+        rebind_settings_store=settings_service is None,
+    )
     # 阶段 1 加固（ADR-026）：PluginContextService 替旧 _ReadOnlyPluginContext——
     # Domain ↔ Plugin DTO 映射编排 + 联查 RecognitionRepository 取 match_status
     # （4 态含 none）。bootstrap 不含业务 DTO 转换逻辑（属 Application Service 职责）。

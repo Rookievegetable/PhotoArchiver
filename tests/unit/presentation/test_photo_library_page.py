@@ -560,5 +560,5 @@ def test_single_next_step_button_merges_dual_guidance(library) -> None:
     assert window._next_step_button is window._match_next_button
     assert window._next_step_button is window._archive_next_button
     assert window._next_step_button.property("next_action") in (
-        "scan", "review", "settings", "model",
+        "scan", "review", "settings", "model", "archive",
     )

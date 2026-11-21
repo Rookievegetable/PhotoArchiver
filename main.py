@@ -800,8 +800,18 @@ def main(arguments: list[str] | None = None) -> int:
     if parsed_arguments.command == "download-models":
         return run_download_models_command(parsed_arguments)
 
+    # GUI 注入路径：在服务装配前用 QSettings-backed 偏好服务形成启动快照，
+    # 让 UserPreferences.match_threshold / max_workers 真实驱动识别服务与
+    # 工作线程池；CLI/CI/测试未注入路径保持 AppSettings 回退不变。
+    from photo_archiver.app.ui_assembly import (  # noqa: E402  # Qt/UI assembly only needed on the desktop path
+        build_desktop_settings_service,
+    )
+
     try:
-        context = bootstrap_application()
+        app_settings = AppSettings()
+        context = bootstrap_application(
+            app_settings, build_desktop_settings_service(app_settings)
+        )
     except CorruptedDatabaseError as error:
         show_corrupted_database_dialog(_corrupted_database_message(error))
         return 2

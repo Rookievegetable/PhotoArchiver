@@ -71,6 +71,7 @@ def test_library_batch_combo_filters_photo_wall(qtbot, tmp_path: Path) -> None:
     assert window._library_run_filter_id == run.id
     assert window._library_delete_run_button.isEnabled() is True
     assert window._photo_list_model.rowCount() == 1  # 只有快照内照片
+    assert window._filter_bar._status_counts["unmatched"] == 1
     # 过滤后的身份映射只含快照内照片（详情/导出口径一致）
     assert set(window._photos_by_id) == {photos[0].id}
 

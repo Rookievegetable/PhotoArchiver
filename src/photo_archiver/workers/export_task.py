@@ -4,6 +4,9 @@ Worker 通用执行器框架（QtWorkerExecutor）下，ExportTask 封装 Export
 的导出调用。粗粒度两阶段进度：收集数据 → 写入文件。
 """
 
+from collections.abc import Sequence
+from uuid import UUID
+
 from photo_archiver.application.dtos.export import ExportScope
 from photo_archiver.application.services.cluster_folder_export_service import (
     ClusterFolderExportService,
@@ -32,6 +35,7 @@ class ExportTask(WorkerTask[str]):
         output_path: str,
         scope: ExportScope = ExportScope.ALL,
         criteria: PhotoSearchCriteria | None = None,
+        photo_ids: Sequence[UUID] | None = None,
     ) -> None:
         """Initialize the task with its service, exporter, and scope.
 
@@ -43,6 +47,9 @@ class ExportTask(WorkerTask[str]):
             criteria: ``PhotoSearchCriteria`` snapshot for the ``FILTERED``
                 scope (default None; consumed only by the FILTERED path —
                 see docs/health-check/PHASE_7_SCOPE_CONTRACT_REVISION.md §3/F5).
+            photo_ids: Explicit photo-id snapshot — the second ``FILTERED``
+                selector, mutually exclusive with ``criteria`` (default None;
+                forwarded to ``ExportService.export`` verbatim).
         """
         super().__init__("export")
         self._service = service
@@ -50,13 +57,18 @@ class ExportTask(WorkerTask[str]):
         self._output_path = output_path
         self._scope = scope
         self._criteria = criteria
+        self._photo_ids = tuple(photo_ids) if photo_ids is not None else None
 
     def execute(self) -> str:
         """Execute the export, streaming two-phase progress."""
         self.raise_if_cancelled()
         self.report_progress("Gathering export data")
         result = self._service.export(
-            self._exporter, self._output_path, self._scope, criteria=self._criteria
+            self._exporter,
+            self._output_path,
+            self._scope,
+            criteria=self._criteria,
+            photo_ids=self._photo_ids,
         )
         self.raise_if_cancelled()
         self.report_progress("Export finished", current=1, total=1)

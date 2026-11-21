@@ -12,6 +12,7 @@
     UI 交互（归 ExportDialog + Controller）。
 """
 
+from collections.abc import Sequence
 from uuid import UUID
 
 from loguru import logger
@@ -67,6 +68,7 @@ class ExportService:
         output_path: str,
         scope: ExportScope = ExportScope.ALL,
         criteria: PhotoSearchCriteria | None = None,
+        photo_ids: Sequence[UUID] | None = None,
     ) -> str:
         """Gather data, flatten to rows, and delegate to the given exporter.
 
@@ -78,11 +80,17 @@ class ExportService:
                 ``FILTERED`` scope. Threaded through to ``_gather_data``
                 verbatim; ``ALL`` ignores it. Contract:
                 ``docs/health-check/PHASE_7_SCOPE_CONTRACT_REVISION.md`` §3/F5.
+            photo_ids: Explicit photo-id snapshot — the second ``FILTERED``
+                selector. Under ``FILTERED`` the two selectors are mutually
+                exclusive (exactly one of ``criteria`` / ``photo_ids``); both
+                ``None`` is rejected, an explicit empty sequence is a legal
+                empty main set. ``ALL`` ignores it, mirroring the existing
+                ``criteria`` behavior.
 
         Returns:
             The summary message returned by the exporter.
         """
-        data = self._gather_data(scope, criteria)
+        data = self._gather_data(scope, criteria, photo_ids)
         rows = self._flatten(data)
         logger.info(
             "ExportService: scope={} people={} photos={} matches={} archive_records={} rows={}",
@@ -99,25 +107,31 @@ class ExportService:
         self,
         scope: ExportScope,
         criteria: PhotoSearchCriteria | None = None,
+        photo_ids: Sequence[UUID] | None = None,
     ) -> ExportData:
         """Dispatch data gathering per the chosen scope (FEATURE-004 §6 Commit 2).
 
         Scope semantics (``docs/health-check/PHASE_7_SCOPE_CONTRACT_REVISION.md``):
 
             ALL           — full catalog, approved-only matches (unchanged
-                            behavior since Step 14).
-            FILTERED      — criteria-snapshot re-query via
-                            ``PhotoRepository.search``; matches / people /
-                            archive_records derive from the photo main set (§3/F4).
+                            behavior since Step 14); both selectors ignored.
+            FILTERED      — selector-driven photo main set + derived sections
+                            (§3/F4). Exactly one selector: a ``criteria``
+                            snapshot re-queried via ``PhotoRepository.search``
+                            (legacy path), or an explicit ``photo_ids``
+                            snapshot resolved via ``PhotoRepository.list_by_ids``
+                            (id-snapshot channel — no ``search`` re-query).
             CURRENT_BATCH — DEFERRED (§2/D4): no batch persistence exists, so
                             the request is rejected instead of silently
                             degrading to ALL.
 
         Raises:
             ValueError: ``CURRENT_BATCH`` was requested (deferred — no data
-                source; §2/D4), or ``FILTERED`` was requested without a
-                criteria snapshot (§3/F3/F6 — an absent filter would silently
-                make FILTERED equivalent to ALL).
+                source; §2/D4); ``FILTERED`` was requested with neither
+                selector (§3/F3/F6 — an absent filter would silently make
+                FILTERED equivalent to ALL); or ``FILTERED`` was requested
+                with both selectors at once (they are mutually exclusive —
+                guessing an intersection would surprise the caller).
         """
         if scope is ExportScope.CURRENT_BATCH:
             raise ValueError(
@@ -127,10 +141,18 @@ class ExportService:
             )
         if scope is ExportScope.FILTERED:
             if criteria is None:
+                if photo_ids is None:
+                    raise ValueError(
+                        "ExportScope.FILTERED requires a PhotoSearchCriteria snapshot "
+                        "(FEATURE-004 contract §3/F3/F6); refusing to silently fall "
+                        "back to ALL.",
+                    )
+                return self._gather_by_photo_ids(photo_ids)
+            if photo_ids is not None:
                 raise ValueError(
-                    "ExportScope.FILTERED requires a PhotoSearchCriteria snapshot "
-                    "(FEATURE-004 contract §3/F3/F6); refusing to silently fall "
-                    "back to ALL.",
+                    "ExportScope.FILTERED accepts exactly one selector: pass either "
+                    "a PhotoSearchCriteria snapshot or an explicit photo_ids snapshot, "
+                    "not both; refusing to silently intersect them.",
                 )
             return self._gather_filtered(criteria)
         return self._gather_all()
@@ -157,9 +179,32 @@ class ExportService:
         )
 
     def _gather_filtered(self, criteria: PhotoSearchCriteria) -> ExportData:
-        """Gather the FILTERED scope: photo main set + derived sections (§3/F4).
+        """Gather the FILTERED scope via a criteria snapshot (§3/F4, legacy path).
 
-        photos          = ``PhotoRepository.search(criteria)`` (AND semantics).
+        photos = ``PhotoRepository.search(criteria)`` (AND semantics); the
+        matches / people / archive_records sections are derived from that
+        photo main set by :meth:`_derive_sections`.
+        """
+        return self._derive_sections(self._photo_repo.search(criteria))
+
+    def _gather_by_photo_ids(self, photo_ids: Sequence[UUID]) -> ExportData:
+        """Gather the FILTERED scope via an explicit photo-id snapshot.
+
+        photos = ``PhotoRepository.list_by_ids(photo_ids)`` — direct id
+        resolution, **no** ``search`` re-query (the snapshot already fixed the
+        main set at capture time; re-filtering could shrink or reorder it).
+        The same derivation contract as the criteria path applies
+        (:meth:`_derive_sections`). An explicit empty snapshot is a legal
+        empty main set (all sections empty), while missing ids are ignored by
+        the repository contract.
+        """
+        return self._derive_sections(self._photo_repo.list_by_ids(list(photo_ids)))
+
+    def _derive_sections(self, photos: list[Photo]) -> ExportData:
+        """Derive matches / people / archive_records from the photo main set.
+
+        Shared by the criteria path and the id-snapshot path (§3/F4):
+
         matches         = ALL recognition results of the main set — any status.
                           The status axis already selected the photos; filtering
                           the section again would empty it for Status=Pending
@@ -169,7 +214,6 @@ class ExportService:
         archive_records = full archive history of the main set — any status,
                           mirroring the ALL scope's ``list_all`` section.
         """
-        photos = self._photo_repo.search(criteria)
         photo_ids = [photo.id for photo in photos if photo.id is not None]
 
         matches = self._recognition_repo.list_by_photo_ids(photo_ids)

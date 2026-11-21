@@ -82,6 +82,7 @@ class _FakePhotoRepository(PhotoRepository):
     def __init__(self, recognitions: Sequence[RecognitionResult] = ()) -> None:
         self._photos: list[Photo] = []
         self._recognitions = list(recognitions)
+        self.search_calls: list[PhotoSearchCriteria] = []
 
     def add(self, photo: Photo) -> None:
         self._photos.append(photo)
@@ -103,6 +104,7 @@ class _FakePhotoRepository(PhotoRepository):
 
     def search(self, criteria: PhotoSearchCriteria) -> list[Photo]:
         """AND semantics per PhotoRepository.search docstring (insertion order)."""
+        self.search_calls.append(criteria)
         matched = list(self._photos)
         if criteria.match_status is not None:
             recognized = {
@@ -396,3 +398,142 @@ def test_filtered_no_matches_yields_all_sections_empty() -> None:
     assert recognition_repo.list_by_photo_ids_calls == [[]]
 
 
+# ── FILTERED: explicit photo_ids snapshot channel ────────────────────────────
+
+
+def test_filtered_by_photo_ids_resolves_main_set_and_derives_sections() -> None:
+    """ID-snapshot path: photos resolved in input order, same derivation as criteria.
+
+    The explicit photo_ids snapshot is the second FILTERED selector: the main
+    set comes from ``PhotoRepository.list_by_ids`` (input order), and matches /
+    people / archive_records derive from it exactly as in the criteria path
+    (matches keep ALL statuses — §3/F4 derivation is selector-agnostic).
+    """
+    person_a = Person(name="Alice", id=uuid4())
+    person_b = Person(name="Bob", id=uuid4())
+    photo_1 = _make_photo("first")
+    photo_2 = _make_photo("second")
+    photo_3 = _make_photo("not_selected")
+    recognitions = [
+        _make_recognition(
+            photo_1.id, person_a.id, MatchStatus.PENDING,
+            created_at=datetime(2026, 8, 1, 12, 0, 0),
+        ),
+        _make_recognition(
+            photo_1.id, person_b.id, MatchStatus.APPROVED,
+            created_at=datetime(2026, 8, 1, 12, 0, 1),
+        ),
+        _make_recognition(photo_3.id, person_a.id, MatchStatus.APPROVED),
+    ]
+    records = [
+        _make_archive_record(photo_1.id, "Alice"),
+        _make_archive_record(photo_3.id, "Bob"),
+    ]
+    service, recognition_repo = _make_service(
+        [person_a, person_b], [photo_1, photo_2, photo_3], recognitions, records,
+    )
+
+    data = service._gather_data(  # noqa: SLF001 - dispatch unit
+        ExportScope.FILTERED,
+        photo_ids=[photo_2.id, photo_1.id],  # input order ≠ storage order
+    )
+
+    # photos: only the snapshot, in input order (photo_2 first)
+    assert [ph.photo_id for ph in data.photos] == [str(photo_2.id), str(photo_1.id)]
+    # matches: ALL statuses of the main set (photo_1's pending + approved);
+    # photo_3 is outside the snapshot and must not leak in
+    assert {(m.photo_id, m.status) for m in data.matches} == {
+        (str(photo_1.id), "pending"),
+        (str(photo_1.id), "approved"),
+    }
+    # people: derived from the main-set matches, first-appearance order
+    assert [p.name for p in data.people] == ["Alice", "Bob"]
+    # archive_records: only main-set records
+    assert [a.photo_id for a in data.archive_records] == [str(photo_1.id)]
+    # derivation queried the recognition repo with exactly the main-set ids
+    assert recognition_repo.list_by_photo_ids_calls == [[photo_2.id, photo_1.id]]
+
+
+def test_filtered_by_photo_ids_does_not_re_search() -> None:
+    """ID path must resolve via list_by_ids — never a criteria ``search`` re-query.
+
+    The snapshot already fixed the main set at capture time; a re-search could
+    shrink or reorder it. Pinned by recording every ``search`` call on the
+    photo fake.
+    """
+    photo_1 = _make_photo("kept")
+    service, _ = _make_service([], [photo_1], [], [])
+
+    data = service._gather_data(  # noqa: SLF001 - dispatch unit
+        ExportScope.FILTERED, photo_ids=[photo_1.id],
+    )
+
+    assert [ph.photo_id for ph in data.photos] == [str(photo_1.id)]
+    assert service._photo_repo.search_calls == []  # noqa: SLF001 - recording fake
+
+
+def test_filtered_by_photo_ids_dedupes_and_ignores_missing() -> None:
+    """Duplicate ids collapse to one row; missing ids are silently ignored."""
+    photo_1 = _make_photo("kept")
+    photo_2 = _make_photo("also_kept")
+    missing_id = uuid4()
+    service, _ = _make_service([], [photo_1, photo_2], [], [])
+
+    data = service._gather_data(  # noqa: SLF001 - dispatch unit
+        ExportScope.FILTERED,
+        photo_ids=[photo_2.id, missing_id, photo_1.id, photo_2.id],
+    )
+
+    # deduped input order, missing id skipped
+    assert [ph.photo_id for ph in data.photos] == [str(photo_2.id), str(photo_1.id)]
+
+
+def test_filtered_with_empty_photo_ids_tuple_is_legal_empty() -> None:
+    """An explicit empty tuple is a legal empty main set — no error, no fallback."""
+    person = Person(name="Alice", id=uuid4())
+    service, recognition_repo = _make_service([person], [], [], [])
+
+    data = service._gather_data(  # noqa: SLF001 - dispatch unit
+        ExportScope.FILTERED, photo_ids=(),
+    )
+
+    assert data.people == ()
+    assert data.photos == ()
+    assert data.matches == ()
+    assert data.archive_records == ()
+    # empty main set still routes through list_by_photo_ids (empty input)
+    assert recognition_repo.list_by_photo_ids_calls == [[]]
+
+
+def test_filtered_with_both_selectors_is_rejected() -> None:
+    """criteria and photo_ids are mutually exclusive — both is a caller error."""
+    service, _ = _make_service([], [], [], [])
+
+    with pytest.raises(ValueError, match="exactly one selector"):
+        service._gather_data(  # noqa: SLF001 - dispatch unit
+            ExportScope.FILTERED,
+            criteria=PhotoSearchCriteria(match_status=MatchStatus.PENDING),
+            photo_ids=[uuid4()],
+        )
+
+
+def test_all_scope_ignores_photo_ids_like_criteria() -> None:
+    """ALL keeps its unchanged full-catalog semantics — selectors are ignored."""
+    person = Person(name="Alice", id=uuid4())
+    photo_1 = _make_photo("in_catalog")
+    photo_2 = _make_photo("also_in_catalog")
+    record = _make_archive_record(photo_1.id)
+    service, _ = _make_service(
+        [person], [photo_1, photo_2],
+        [_make_recognition(photo_1.id, person.id, MatchStatus.APPROVED)],
+        [record],
+    )
+
+    data = service._gather_data(  # noqa: SLF001 - dispatch unit
+        ExportScope.ALL, photo_ids=[photo_2.id],
+    )
+
+    # not narrowed to the snapshot: the full catalog is exported
+    assert [ph.photo_id for ph in data.photos] == [str(photo_1.id), str(photo_2.id)]
+    assert [p.name for p in data.people] == ["Alice"]
+    assert [a.photo_id for a in data.archive_records] == [str(photo_1.id)]

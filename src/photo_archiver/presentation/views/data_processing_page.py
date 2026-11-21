@@ -260,16 +260,15 @@ class DataProcessingPage(QWidget):
     # ---- Public protocol (window wiring) ----
 
     def refresh(self) -> None:
-        """Reload the generation combo and the selected generation's clusters."""
-        if not self._run_combo.count():
-            self._reload_runs()
+        """Reload generations and clusters while preserving a valid selection."""
+        self._reload_runs()
         self._reload_clusters()
 
     def set_busy(self, busy: bool) -> None:
         """Gray the export entry while any window task runs（窗口任务联动）."""
         self._busy = busy
         self._export_button.setEnabled(
-            not busy and bool(self._clusters),
+            not busy and self._total_photo_count() > 0,
         )
 
     @property
@@ -294,7 +293,8 @@ class DataProcessingPage(QWidget):
     # ---- Internals: generation / cluster loading ----
 
     def _reload_runs(self) -> None:
-        """Fill the generation combo (newest first), defaulting to the latest."""
+        """Reload generations, retaining the current id when it still exists."""
+        selected = self._run_combo.currentData()
         self._run_combo.blockSignals(True)
         self._run_combo.clear()
         runs = self._controller.list_runs()
@@ -303,6 +303,10 @@ class DataProcessingPage(QWidget):
         for run in runs:
             label = self._run_label(run)
             self._run_combo.addItem(label, run.id)
+        if selected is not None:
+            selected_index = self._run_combo.findData(selected)
+            if selected_index >= 0:
+                self._run_combo.setCurrentIndex(selected_index)
         self._run_combo.blockSignals(False)
 
     @staticmethod
@@ -329,13 +333,16 @@ class DataProcessingPage(QWidget):
             self._clusters = self._controller.list_approved_clusters(run_id)
         self._rebuild_group_cards()
 
+    def _total_photo_count(self) -> int:
+        """Return the exportable photo total used by every enabled-state path."""
+        return sum(cluster.photo_count for cluster in self._clusters)
+
     def _rebuild_group_cards(self) -> None:
         """Render one folder card per approved cluster（不展示照片）."""
         self._group_list.clear()
         has_content = bool(self._clusters)
-        total_photos = 0
+        total_photos = self._total_photo_count()
         for row, cluster in enumerate(self._clusters):
-            total_photos += cluster.photo_count
             item = QListWidgetItem(
                 visual_style.fluent_icon("folder"),
                 self._cluster_card_text(cluster),
@@ -443,6 +450,6 @@ class DataProcessingPage(QWidget):
 
     def _on_export_clicked(self) -> None:
         """Emit the export request when the current generation has clusters."""
-        if self._busy or not self._clusters:
+        if self._busy or self._total_photo_count() <= 0:
             return
         self.export_requested.emit()

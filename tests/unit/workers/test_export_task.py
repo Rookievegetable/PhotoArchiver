@@ -16,7 +16,7 @@ the WorkerTask lifecycle (run() → started/progress/completed events), and the
 domain objects (ExportScope / PhotoSearchCriteria).
 """
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from photo_archiver.application.dtos.export import ExportScope
 from photo_archiver.domain import PhotoSearchCriteria
@@ -27,10 +27,12 @@ class RecordingExportServiceStub:
     """Record the export() call surface without gathering any data."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[object, str, ExportScope, PhotoSearchCriteria | None]] = []
+        self.calls: list[
+            tuple[object, str, ExportScope, PhotoSearchCriteria | None, list[UUID] | None]
+        ] = []
 
-    def export(self, exporter, output_path, scope=ExportScope.ALL, criteria=None):  # noqa: ANN001
-        self.calls.append((exporter, output_path, scope, criteria))
+    def export(self, exporter, output_path, scope=ExportScope.ALL, criteria=None, photo_ids=None):  # noqa: ANN001
+        self.calls.append((exporter, output_path, scope, criteria, photo_ids))
         return "Exported 0 rows"
 
 
@@ -54,7 +56,51 @@ def test_export_task_threads_criteria_to_service() -> None:
     result = task.run()
 
     assert result == "Exported 0 rows"
-    assert service.calls == [(exporter, "out/export.csv", ExportScope.FILTERED, criteria)]
+    assert service.calls == [
+        (exporter, "out/export.csv", ExportScope.FILTERED, criteria, None),
+    ]
+
+
+def test_export_task_threads_photo_ids_to_service() -> None:
+    """A supplied photo_ids snapshot reaches service.export verbatim (FILTERED)."""
+    service = RecordingExportServiceStub()
+    exporter = _FakeExporter()
+    photo_ids = [uuid4(), uuid4()]
+    expected_photo_ids = tuple(photo_ids)
+
+    task = ExportTask(
+        service=service,  # type: ignore[arg-type]
+        exporter=exporter,  # type: ignore[arg-type]
+        output_path="out/export.csv",
+        scope=ExportScope.FILTERED,
+        photo_ids=photo_ids,
+    )
+    photo_ids.clear()  # queued tasks must own an immutable snapshot
+    result = task.run()
+
+    assert result == "Exported 0 rows"
+    assert service.calls == [
+        (exporter, "out/export.csv", ExportScope.FILTERED, None, expected_photo_ids),
+    ]
+
+
+def test_export_task_empty_photo_ids_tuple_is_forwarded() -> None:
+    """An explicit empty tuple is forwarded (legal empty main set) — not None."""
+    service = RecordingExportServiceStub()
+    exporter = _FakeExporter()
+
+    task = ExportTask(
+        service=service,  # type: ignore[arg-type]
+        exporter=exporter,  # type: ignore[arg-type]
+        output_path="out/export.csv",
+        scope=ExportScope.FILTERED,
+        photo_ids=(),
+    )
+    task.run()
+
+    assert service.calls == [
+        (exporter, "out/export.csv", ExportScope.FILTERED, None, ()),
+    ]
 
 
 def test_export_task_defaults_keep_legacy_call_surface() -> None:
@@ -69,4 +115,4 @@ def test_export_task_defaults_keep_legacy_call_surface() -> None:
     )
     task.run()
 
-    assert service.calls == [(exporter, "out/export.csv", ExportScope.ALL, None)]
+    assert service.calls == [(exporter, "out/export.csv", ExportScope.ALL, None, None)]

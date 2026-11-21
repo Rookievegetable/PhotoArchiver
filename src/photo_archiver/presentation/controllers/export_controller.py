@@ -9,7 +9,9 @@ infrastructure）。format→Exporter 注册表迁 app 装配层（ui_assembly�
 仅依赖 Exporter Protocol + 注入的 exporters dict + format_name 字符串。
 """
 
+from collections.abc import Sequence
 from pathlib import Path
+from uuid import UUID
 
 from PySide6.QtCore import QObject, Slot
 
@@ -63,6 +65,7 @@ class ExportController(QObject):
         scope: ExportScope = ExportScope.ALL,
         format_name: str | None = None,
         criteria: PhotoSearchCriteria | None = None,
+        photo_ids: Sequence[UUID] | None = None,
     ):
         """Start an export task and return its runnable handle.
 
@@ -73,6 +76,10 @@ class ExportController(QObject):
             criteria: ``PhotoSearchCriteria`` snapshot forwarded into the
                 ``ExportTask`` verbatim; consumed only by the ``FILTERED``
                 scope (see docs/health-check/PHASE_7_SCOPE_CONTRACT_REVISION.md §3/F5).
+            photo_ids: Explicit photo-id snapshot — the second ``FILTERED``
+                selector, mutually exclusive with ``criteria``; forwarded
+                into the ``ExportTask`` verbatim (default None keeps the
+                legacy criteria-only call surface).
 
         The returned runnable exposes a ``signals`` attribute the caller uses
         to connect UI slots via :meth:`connect_signals`.
@@ -84,6 +91,7 @@ class ExportController(QObject):
             output_path=str(output_path),
             scope=scope,
             criteria=criteria,
+            photo_ids=photo_ids,
         )
         return self._executor.submit(task)  # type: ignore[arg-type]  # generics variance
 

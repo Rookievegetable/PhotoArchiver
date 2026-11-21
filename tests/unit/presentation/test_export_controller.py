@@ -14,7 +14,7 @@ tests/unit/workers/test_export_task.py. What remains real: ExportController
 """
 
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -54,10 +54,12 @@ class RecordingExportServiceStub:
     """Record the export() call surface without gathering any data."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[object, str, ExportScope, PhotoSearchCriteria | None]] = []
+        self.calls: list[
+            tuple[object, str, ExportScope, PhotoSearchCriteria | None, list[UUID] | None]
+        ] = []
 
-    def export(self, exporter, output_path, scope=ExportScope.ALL, criteria=None):  # noqa: ANN001
-        self.calls.append((exporter, output_path, scope, criteria))
+    def export(self, exporter, output_path, scope=ExportScope.ALL, criteria=None, photo_ids=None):  # noqa: ANN001
+        self.calls.append((exporter, output_path, scope, criteria, photo_ids))
         return "Exported 0 rows"
 
 
@@ -90,7 +92,58 @@ def test_export_controller_forwards_criteria_into_submitted_task() -> None:
     # Run the captured task against the recording service: full threading.
     runnable.run()
     assert service.calls == [
-        (exporter, str(Path("out/export.csv")), ExportScope.FILTERED, criteria),
+        (exporter, str(Path("out/export.csv")), ExportScope.FILTERED, criteria, None),
+    ]
+
+
+def test_export_controller_forwards_photo_ids_into_submitted_task() -> None:
+    """export(photo_ids=...) reaches the ExportTask and then the service verbatim."""
+    service = RecordingExportServiceStub()
+    exporter = _FakeExporter()
+    executor = RecordingExecutor()
+    controller = ExportController(
+        service=service,  # type: ignore[arg-type]
+        exporter=exporter,  # type: ignore[arg-type]
+        executor=executor,  # type: ignore[arg-type]
+        exporters={"csv": exporter},  # type: ignore[dict-item]
+    )
+    photo_ids = [uuid4(), uuid4()]
+
+    runnable = controller.export(
+        Path("out/export.csv"),
+        scope=ExportScope.FILTERED,
+        format_name="csv",
+        photo_ids=photo_ids,
+    )
+
+    assert runnable is executor.submitted[0]
+    assert isinstance(runnable, ExportTask)
+    # Run the captured task against the recording service: full threading.
+    runnable.run()
+    assert service.calls == [
+        (exporter, str(Path("out/export.csv")), ExportScope.FILTERED, None, tuple(photo_ids)),
+    ]
+
+
+def test_export_controller_empty_photo_ids_tuple_is_forwarded() -> None:
+    """An explicit empty tuple stays a tuple through the whole chain (not None)."""
+    service = RecordingExportServiceStub()
+    exporter = _FakeExporter()
+    executor = RecordingExecutor()
+    controller = ExportController(
+        service=service,  # type: ignore[arg-type]
+        exporter=exporter,  # type: ignore[arg-type]
+        executor=executor,  # type: ignore[arg-type]
+    )
+
+    runnable = controller.export(
+        Path("out/export.csv"), scope=ExportScope.FILTERED, photo_ids=(),
+    )
+
+    assert isinstance(runnable, ExportTask)
+    runnable.run()
+    assert service.calls == [
+        (exporter, str(Path("out/export.csv")), ExportScope.FILTERED, None, ()),
     ]
 
 
@@ -110,5 +163,5 @@ def test_export_controller_defaults_thread_none_criteria() -> None:
     assert isinstance(runnable, ExportTask)
     runnable.run()
     assert service.calls == [
-        (exporter, str(Path("out/export.csv")), ExportScope.ALL, None),
+        (exporter, str(Path("out/export.csv")), ExportScope.ALL, None, None),
     ]

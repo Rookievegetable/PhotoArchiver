@@ -228,13 +228,15 @@ def test_selected_missing_thumbnail_falls_back_without_crash() -> None:
     assert not image.isNull()
 
 
-def test_name_color_follows_palette() -> None:
-    """§16 文件名选中色契约（纯函数钉死，规避文本渲染的平台差异）。"""
+def test_name_color_stays_on_card_text_role() -> None:
+    """选中描边/勾选章承载选择态，文件名始终在 Base 卡面保持可读。"""
     palette = QPalette()
-    assert name_color(palette, True) == palette.color(
-        QPalette.ColorRole.HighlightedText
-    )
+    palette.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
+    palette.setColor(QPalette.ColorRole.Text, QColor("#1a1a1a"))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    assert name_color(palette, True) == palette.color(QPalette.ColorRole.Text)
     assert name_color(palette, False) == palette.color(QPalette.ColorRole.Text)
+    assert name_color(palette, True) != palette.color(QPalette.ColorRole.Base)
 
 
 # ── G-4 → 参考图基线（Owner 2026-10-30）：状态角标＝缩略图右上角语义胶囊 ──
