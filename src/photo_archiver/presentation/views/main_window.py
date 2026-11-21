@@ -558,6 +558,9 @@ class MainWindow(QMainWindow):
         self._data_processing_page.export_requested.connect(
             self._on_data_export_clicked,
         )
+        self._data_processing_page.people_requested.connect(
+            lambda: self._nav_list.setCurrentRow(1),
+        )
         self._pages.addWidget(self._data_processing_page)  # index 3: 数据处理中心
         self._pages.addWidget(self._build_data_tools_page())  # index 4: 数据工具
 
@@ -1190,14 +1193,16 @@ class MainWindow(QMainWindow):
         self._progress = QProgressBar(self)
         self._progress.setRange(0, _PROGRESS_RESOLUTION)
         self._progress.setValue(0)
+        self._progress.setVisible(False)
         self._status.addPermanentWidget(self._progress)
         self._status_label = QLabel(STATUS_READY, self)
         self._status.addWidget(self._status_label)
-        cancel_button = QToolButton(self)
-        cancel_button.setObjectName("CancelTask")
-        cancel_button.setDefaultAction(self._cancel_action)
-        cancel_button.setAccessibleName(ACTION_CANCEL_TASK)
-        self._status.addPermanentWidget(cancel_button)
+        self._cancel_button = QToolButton(self)
+        self._cancel_button.setObjectName("CancelTask")
+        self._cancel_button.setDefaultAction(self._cancel_action)
+        self._cancel_button.setAccessibleName(ACTION_CANCEL_TASK)
+        self._cancel_button.setVisible(False)
+        self._status.addPermanentWidget(self._cancel_button)
 
     # ---- Worker task slots ----
 
@@ -1209,6 +1214,8 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_task_state_changed(self) -> None:
         coordinator = self._task_coordinator
+        self._progress.setVisible(coordinator.is_busy)
+        self._cancel_button.setVisible(coordinator.is_busy)
         if coordinator.is_busy:
             reason = STATUS_TASK_BUSY.format(label=coordinator.label)
             for action in self._conflicting_actions:

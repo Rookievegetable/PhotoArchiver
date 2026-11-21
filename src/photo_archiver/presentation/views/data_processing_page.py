@@ -57,7 +57,9 @@ from photo_archiver.presentation.ui_text import (
     DATA_CENTER_CLUSTER_NAME,
     DATA_CENTER_CLUSTER_NAME_UNNAMED,
     DATA_CENTER_CLUSTER_PHOTOS,
-    DATA_CENTER_EMPTY_TEXT,
+    DATA_CENTER_EMPTY_ACTION,
+    DATA_CENTER_EMPTY_DETAIL,
+    DATA_CENTER_EMPTY_TITLE,
     DATA_CENTER_EXPORT_BUTTON,
     DATA_CENTER_EXPORT_BUTTON_COUNTED,
     DATA_CENTER_EXPORT_SUMMARY,
@@ -68,6 +70,7 @@ from photo_archiver.presentation.ui_text import (
     DATA_CENTER_TITLE,
     cluster_run_status_label,
 )
+from photo_archiver.presentation.views.empty_state import EmptyState
 from photo_archiver.presentation.views.photo_list_delegate import (
     PhotoThumbnailDelegate,
 )
@@ -101,6 +104,7 @@ class DataProcessingPage(QWidget):
 
     #: 用户点击导出按钮且当前代际存在已终审簇（窗口槽负责目录选择与提交）。
     export_requested = Signal()
+    people_requested = Signal()
 
     def __init__(
         self,
@@ -247,15 +251,16 @@ class DataProcessingPage(QWidget):
         return page
 
     def _build_empty_view(self) -> QWidget:
-        """Build the generation-empty state（无已终审簇）."""
-        empty = QWidget(self)
-        style_empty_state_card(empty)
-        empty_layout = QVBoxLayout(empty)
-        empty_label = QLabel(DATA_CENTER_EMPTY_TEXT, empty)
-        empty_label.setWordWrap(True)
-        empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_label)
-        return empty
+        """Build the generation-empty state with a clear recovery action."""
+        self._empty_state = EmptyState(
+            DATA_CENTER_EMPTY_TITLE,
+            DATA_CENTER_EMPTY_DETAIL,
+            icon_name="people",
+            action_text=DATA_CENTER_EMPTY_ACTION,
+            parent=self,
+        )
+        self._empty_state.action_requested.connect(self.people_requested.emit)
+        return self._empty_state
 
     # ---- Public protocol (window wiring) ----
 

@@ -34,14 +34,16 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QSize, Qt, qInstallMessageHandler
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QImage, QPalette
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QPushButton,
+    QRadioButton,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -66,6 +68,7 @@ from photo_archiver.presentation.visual_style import (
     BANNER_OBJECT_NAME,
     CARD_OBJECT_NAME,
     NAV_RAIL_OBJECT_NAME,
+    SIZE_TOKENS,
     ROLE_DANGER,
     ROLE_NEUTRAL,
     ROLE_PRIMARY,
@@ -78,12 +81,14 @@ from photo_archiver.presentation.visual_style import (
     assign_role,
     build_stylesheet,
     button_role,
+    check_image_url,
     style_badge,
     style_banner,
     style_card,
     style_empty_state_card,
     theme_tokens,
     token,
+    _STYLESHEET_TEMPLATE,
 )
 
 
@@ -1000,3 +1005,188 @@ def test_nav_rail_object_name_hook(library) -> None:
     rail = library.window.findChild(QListWidget, NAV_RAIL_OBJECT_NAME)
     assert rail is library.window._nav_list
     assert rail.objectName() == NAV_RAIL_OBJECT_NAME
+
+
+# ── 阶段 1 共享视觉规范：尺寸 token／输入控件族／按钮 pressed／indicator／
+#    菜单与工具提示 ──────────────────────────────────────────────────────────
+
+
+def test_size_tokens_cover_the_frozen_scale() -> None:
+    """尺寸 token 单源：间距/圆角/字号阶梯冻结，主题无关（双主题同值）。"""
+    assert SIZE_TOKENS == {
+        # 间距阶梯
+        "pa-space-1": "4px",
+        "pa-space-2": "8px",
+        "pa-space-3": "12px",
+        "pa-space-4": "16px",
+        "pa-space-6": "24px",
+        "pa-space-8": "32px",
+        # 圆角阶梯
+        "pa-radius-sm": "4px",
+        "pa-radius-md": "6px",
+        "pa-radius-lg": "8px",
+        # 字号阶梯（辅助/正文/区块/页标题）
+        "pa-font-secondary": "12px",
+        "pa-font-body": "13px",
+        "pa-font-section": "14px",
+        "pa-font-page-title": "20px",
+    }
+    for theme in (THEME_LIGHT, THEME_DARK):
+        tokens = theme_tokens(theme)
+        for name, value in SIZE_TOKENS.items():
+            assert tokens[name] == value, f"{theme} 尺寸 token {name} 漂移"
+            assert token(name, theme) == value
+
+
+def test_empty_state_card_consumes_tokens_not_hardcoded_literals() -> None:
+    """空态卡 QSS 消费 pa-card-fill-empty / pa-border-empty token（不再写死）。"""
+    match = re.search(
+        r"QWidget#EmptyStateCard \{.*?\n\}",
+        _STYLESHEET_TEMPLATE, re.S,  # noqa: SLF001  (单源模板守护)
+    )
+    assert match is not None
+    block = match.group(0)
+    assert "${pa-card-fill-empty}" in block
+    assert "${pa-border-empty}" in block
+    assert "${pa-radius-md}" in block
+    assert "rgba(127, 127, 127" not in block
+
+
+@pytest.mark.parametrize("theme", [THEME_LIGHT, THEME_DARK])
+def test_input_widget_family_rules_declared(theme: str) -> None:
+    """输入控件族统一基线：五个类同 surface/border/radius/padding＋focus/
+    disabled/输入选中色显式给出（双主题模板共用）。"""
+    qss = build_stylesheet(theme)
+    for selector in (
+        "QLineEdit, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QComboBox {",
+        "QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, "
+        "QDateTimeEdit:focus, QComboBox:focus {",
+        "QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, "
+        "QDateTimeEdit:disabled, QComboBox:disabled {",
+    ):
+        assert selector in qss
+    assert "selection-background-color: palette(Highlight)" in qss
+    assert "selection-color: palette(HighlightedText)" in qss
+
+
+def test_button_pressed_and_secondary_disabled_declared() -> None:
+    """按钮补 pressed；secondary 补 disabled；danger 按下仍为实底红（C4）。"""
+    qss = build_stylesheet()
+    assert 'QPushButton[styleRole="primary"]:pressed {' in qss
+    assert 'QPushButton[styleRole="secondary"]:pressed' in qss
+    assert 'QPushButton[styleRole="secondary"]:disabled' in qss
+    base = re.search(r'QPushButton\[styleRole="danger"\] \{[^}]*\}', qss)
+    assert base is not None and token("pa-danger-fg") in base.group(0)
+    pressed = re.search(
+        r'QPushButton\[styleRole="danger"\]:pressed \{[^}]*\}', qss,
+    )
+    assert pressed is not None and token("pa-danger-border") in pressed.group(0)
+
+
+def test_menu_and_tooltip_rules_declared() -> None:
+    """QMenu/QToolTip 基础 surface/border/text 在双主题模板中声明。"""
+    for theme in (THEME_LIGHT, THEME_DARK):
+        qss = build_stylesheet(theme)
+        assert "QMenu {" in qss
+        assert "QMenu::item:selected" in qss
+        assert "QToolTip {" in qss
+
+
+def test_check_image_url_renders_white_checkmark() -> None:
+    """对勾位图真实渲染验证：32px 白描边非空（「有勾」承诺的位图层前提）。
+
+    临时目录不可写时优雅降级为 Qt 内置对勾位图（16px 绿勾）——仍为可识别
+    勾，本测试对该路径放行（url 以 ``:/`` 开头即可辨识）。
+    """
+    url = check_image_url()
+    image = QImage(url)
+    assert not image.isNull()
+    if url.startswith(":/"):
+        return
+    assert (image.width(), image.height()) == (32, 32)
+    whites = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            if color.value() >= 250 and color.saturationF() <= 0.15:
+                whites += 1
+    assert whites >= 30
+
+
+def _count_accent_family(image: QImage, hue_center: float) -> int:
+    """统计位图中落在 accent 色相族内且足够饱和的像素数（品牌蓝≠系统紫）。"""
+    count = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            hue, sat, _value = _hsv(image.pixelColor(x, y))
+            if (
+                hue is not None
+                and sat >= 0.30
+                and _hue_distance_deg(hue, hue_center) <= PRIMARY_HUE_TOLERANCE_DEG
+            ):
+                count += 1
+    return count
+
+
+def _count_near_white(image: QImage) -> int:
+    """统计近白（勾描边）像素数——checked 必须有可识别标记的证据。"""
+    count = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            if color.value() >= 250 and color.saturationF() <= 0.15:
+                count += 1
+    return count
+
+
+@pytest.mark.parametrize("theme", [THEME_LIGHT, THEME_DARK])
+def test_render_checkbox_checked_paints_accent_with_checkmark(qapp, theme: str) -> None:
+    """复选框 checked＝品牌 accent 实底＋白色对勾（像素探针，双主题）。
+
+    - 底色落在 pa-accent 色相族（拒绝系统紫：紫 ≈270-290°，距品牌蓝 >25°）；
+    - indicator 内有近白像素＝勾标记真实绘制（不是无标记蓝块）；
+    - unchecked 不涂 accent；disabled checked 褪为中性但保留白勾。
+    """
+    apply_visual_system(qapp, theme=theme)
+    try:
+        hue_center, _sat, _value = _hsv(QColor(token("pa-accent", theme)))
+        assert hue_center is not None  # accent 恒为色度色（mypy 收窄）
+
+        checked = QCheckBox()
+        checked.setChecked(True)
+        unchecked = QCheckBox()
+        disabled_checked = QCheckBox()
+        disabled_checked.setChecked(True)
+        disabled_checked.setEnabled(False)
+
+        checked_accent = _count_accent_family(checked.grab().toImage(), hue_center)
+        assert checked_accent >= 80, (
+            f"checked indicator 未涂品牌 accent（accent 族像素 {checked_accent}）："
+            "indicator 规则被删或样式表被整体拒绝"
+        )
+        assert _count_accent_family(unchecked.grab().toImage(), hue_center) == 0
+        assert _count_near_white(checked.grab().toImage()) >= 3, (
+            "checked indicator 无白色勾标记＝无标记蓝块（image 规则缺失或 "
+            "check_image_url 指向的位图未渲染）"
+        )
+        assert _count_near_white(disabled_checked.grab().toImage()) >= 3
+        assert _count_accent_family(disabled_checked.grab().toImage(), hue_center) < 10
+    finally:
+        _restore_default_look(qapp)
+
+
+@pytest.mark.parametrize("theme", [THEME_LIGHT, THEME_DARK])
+def test_render_radio_checked_paints_accent_dot(qapp, theme: str) -> None:
+    """单选 checked＝品牌 accent 实心点（径向渐变），unchecked 不涂 accent。"""
+    apply_visual_system(qapp, theme=theme)
+    try:
+        hue_center, _sat, _value = _hsv(QColor(token("pa-accent", theme)))
+        assert hue_center is not None  # accent 恒为色度色（mypy 收窄）
+        checked = QRadioButton()
+        checked.setChecked(True)
+        unchecked = QRadioButton()
+
+        assert _count_accent_family(checked.grab().toImage(), hue_center) >= 30
+        assert _count_accent_family(unchecked.grab().toImage(), hue_center) == 0
+    finally:
+        _restore_default_look(qapp)

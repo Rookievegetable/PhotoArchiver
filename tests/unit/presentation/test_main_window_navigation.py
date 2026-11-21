@@ -288,16 +288,23 @@ def test_settings_nav_opens_dialog_and_snaps_back(nav, monkeypatch) -> None:
     nav.query.assert_called_with(nav.root)  # 对话框返回后刷新快照
 
 
-def test_task_panel_stays_visible_on_every_page(nav) -> None:
+def test_task_panel_is_quiet_when_idle_and_expands_for_work(nav) -> None:
     window = nav.window
     cancel_button = window.findChild(QToolButton, "CancelTask")
     assert cancel_button is not None
-    for row in (0, 1, 2, 3, 4, 0):  # 页面行；行 5（设置）是触发式导航项（会开模态对话框）
+    for row in (0, 1, 2, 3, 4, 0):  # 设置行是触发式导航项
         window._nav_list.setCurrentRow(row)
         assert window._status.isVisible()
-        assert window._progress.isVisible()
-        assert cancel_button.isVisible()
+        assert not window._progress.isVisible()
+        assert not cancel_button.isVisible()
         assert cancel_button.defaultAction() is window._cancel_action
+
+    reservation = window._task_coordinator.reserve("扫描")
+    assert window._progress.isVisible()
+    assert cancel_button.isVisible()
+    window._task_coordinator.release(reservation)
+    assert not window._progress.isVisible()
+    assert not cancel_button.isVisible()
 
 
 def test_busy_disables_data_tools_and_overview_cta_then_restores(nav) -> None:

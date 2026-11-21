@@ -17,7 +17,8 @@ Every theme-dependent color comes from the token tables below — light values
 are the code-frozen现值（P0-1 VERIFIED）；dark values are the P0-1 suggested
 values and stay **UNVERIFIED（待 Owner 对照设计板校准）** until Owner sign-off.
 Derived tokens added to satisfy the frozen P0-6 contrast standard are marked
-inline.
+inline. 阶段 1 视觉统一追加：共享尺寸 token（:data:`SIZE_TOKENS`，主题无关）
+与统一输入控件族/复选单选 indicator/QMenu/QToolTip 规则（见模板内分节注释）。
 
 Palette access uses the QSS *function* form — ``palette(Highlight)`` —
 because Qt 6 does not support the ``palette.Highlight`` dot syntax: a single
@@ -37,9 +38,19 @@ light AND dark themes; buttons paint through a different path where
 """
 
 from enum import Enum
+from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPalette, QPixmap
+from PySide6.QtCore import QPointF, QTemporaryDir, Qt
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QImage,
+    QPalette,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractButton,
@@ -188,6 +199,7 @@ LIGHT_TOKENS: dict[str, str] = {
     "pa-neutral-fg": "#5c5c5c",  # P0-1 建议值；按钮白字 6.69:1
     "pa-neutral-border": "#c8c8c8",  # P0-1 建议值（按钮描边，装饰性）
     "pa-neutral-text": "#ffffff",  # 派生
+    "pa-disabled-fill": "#767676",  # 禁用已选标记底：白勾对比 4.54:1
     # ── Accent（Owner 2026-10-30 参考图基线裁决：应用自带品牌蓝，不再跟随
     # 系统强调色——Owner 机器系统 accent 为紫色，截图实证与参考图差距）。
     # 主蓝 #2563eb 对白字实算 5.17:1 达 WCAG AA；-fg 为浅底上的可读蓝；
@@ -229,6 +241,7 @@ DARK_TOKENS: dict[str, str] = {
     "pa-neutral-fg": "#c8c8c8",
     "pa-neutral-border": "#5c5c5c",
     "pa-neutral-text": "#2b2b2b",  # 派生（P0-4 <pa-bg-surface>*）
+    "pa-disabled-fill": "#767676",  # 禁用已选标记底：白勾对比 4.54:1
     # 深色 accent（UNVERIFIED 建议值，同参考图蓝色系提亮）：亮蓝实底配深字
     # （#4f8ef9 对 #0b1220 实算 8.2:1）；-fg 为深底上的可读亮蓝。
     "pa-accent": "#4f8ef9",
@@ -243,6 +256,28 @@ _TOKENS: dict[str, dict[str, str]] = {
     THEME_DARK: DARK_TOKENS,
 }
 
+# ── 共享尺寸 token（阶段 1 视觉统一；主题无关——亮暗主题同一套值）──────────
+# 与颜色 token 分表：尺寸不随主题漂移，token()/theme_tokens()/build_stylesheet
+# 统一接入。命名后缀＝像素值（pa-space-4＝4px），避免倍率/像素歧义。
+SIZE_TOKENS: dict[str, str] = {
+    # 间距阶梯
+    "pa-space-1": "4px",
+    "pa-space-2": "8px",
+    "pa-space-3": "12px",
+    "pa-space-4": "16px",
+    "pa-space-6": "24px",
+    "pa-space-8": "32px",
+    # 圆角阶梯
+    "pa-radius-sm": "4px",
+    "pa-radius-md": "6px",
+    "pa-radius-lg": "8px",
+    # 字号阶梯（正文/辅助文本/区块标题/页标题）
+    "pa-font-secondary": "12px",
+    "pa-font-body": "13px",
+    "pa-font-section": "14px",
+    "pa-font-page-title": "20px",
+}
+
 _ACTIVE_THEME = THEME_LIGHT
 # Captured once so light restores the platform palette verbatim and repeated
 # apply calls never stack modifications.
@@ -250,11 +285,16 @@ _DEFAULT_PALETTE: QPalette | None = None
 
 
 def theme_tokens(theme: str) -> dict[str, str]:
-    """Return a copy of the token table for ``theme``（测试/校准用）."""
+    """Return a copy of the token table for ``theme``（测试/校准用）.
+
+    阶段 1：返回值合并主题无关的共享尺寸 token（:data:`SIZE_TOKENS`）——
+    亮暗两主题返回的尺寸键同值，颜色键仍按主题分辨。
+    """
     try:
-        return dict(_TOKENS[theme])
+        table = _TOKENS[theme]
     except KeyError as error:
         raise ValueError(f"unknown theme {theme!r}") from error
+    return {**SIZE_TOKENS, **table}
 
 
 def active_theme() -> str:
@@ -275,13 +315,16 @@ def token(name: str, theme: str | None = None) -> str:
     """Return the value of token ``name`` for ``theme``（缺省＝当前激活主题）.
 
     C1/C2 迁移（P0-8）的取值入口：富文本 span / QBrush 前景在调用时按当前
-    主题解析，不缓存模块级定值。
+    主题解析，不缓存模块级定值。阶段 1：颜色 token 未命中时回查共享尺寸
+    token 表（尺寸主题无关，``theme`` 参数对尺寸键不生效）。
     """
     table = _TOKENS[theme] if theme is not None else _TOKENS[_ACTIVE_THEME]
-    try:
+    if name in table:
         return table[name]
-    except KeyError as error:
-        raise KeyError(f"unknown visual token {name!r}") from error
+    try:
+        return SIZE_TOKENS[name]
+    except KeyError:
+        raise KeyError(f"unknown visual token {name!r}") from None
 
 
 _STYLESHEET_TEMPLATE = """
@@ -297,6 +340,10 @@ QPushButton[styleRole="primary"]:hover {
     background-color: ${pa-accent-hover};
     border: 1px solid ${pa-accent-hover};
 }
+QPushButton[styleRole="primary"]:pressed {
+    background-color: ${pa-accent-hover};
+    border: 1px solid ${pa-accent-hover};
+}
 QPushButton[styleRole="secondary"], QToolButton[styleRole="secondary"] {
     background-color: ${pa-card-fill-empty};
     color: ${pa-text-primary};
@@ -307,12 +354,28 @@ QPushButton[styleRole="secondary"], QToolButton[styleRole="secondary"] {
 QPushButton[styleRole="secondary"]:hover, QToolButton[styleRole="secondary"]:hover {
     border: 1px solid ${pa-accent};
 }
+QPushButton[styleRole="secondary"]:pressed, QToolButton[styleRole="secondary"]:pressed {
+    background-color: ${pa-accent-soft};
+    border: 1px solid ${pa-accent};
+}
+QPushButton[styleRole="secondary"]:disabled, QToolButton[styleRole="secondary"]:disabled {
+    color: palette(ButtonText);
+    background-color: palette(Button);
+    border: 1px solid palette(Mid);
+    font-weight: 400;
+}
 QPushButton[styleRole="danger"] {
     background-color: ${pa-danger-fg};
     color: ${pa-danger-text};
     border: 1px solid ${pa-danger-border};
     font-weight: 600;
     padding: 5px 18px;
+}
+QPushButton[styleRole="danger"]:pressed {
+    /* 按下仍为实底红（C4 契约：不可逆操作语义不因按下消失）——加深一档
+       ＝danger 边框红（浅色更深/深色更亮，均保红系色相）。 */
+    background-color: ${pa-danger-border};
+    border: 1px solid ${pa-danger-border};
 }
 QPushButton[styleRole="success"] {
     background-color: ${pa-success-solid};
@@ -357,24 +420,23 @@ QPushButton[styleRole="neutral"]:disabled {
 }
 QPushButton:focus, QToolButton:focus {
     border: 2px solid palette(Highlight);
-}
-QLineEdit:focus, QComboBox:focus, QDateTimeEdit:focus {
-    border: 2px solid palette(Highlight);
+    outline: none;
 }
 QListWidget:focus, QListView:focus {
     border: 1px solid palette(Highlight);
 }
 QComboBox[searchableCombo="true"]::drop-down {
-    width: 24px;
+    width: ${pa-space-6};
 }
 QComboBox[searchableCombo="true"]::down-arrow {
-    width: 16px;
-    height: 16px;
+    width: ${pa-space-4};
+    height: ${pa-space-4};
 }
 QWidget#EmptyStateCard {
-    background-color: rgba(127, 127, 127, 0.12);
-    border: 1px solid rgba(127, 127, 127, 0.45);
-    border-radius: 6px;
+    /* 阶段 1：空态卡消费 token（不再写死同值字面量）。 */
+    background-color: ${pa-card-fill-empty};
+    border: 1px solid ${pa-border-empty};
+    border-radius: ${pa-radius-md};
 }
 QPushButton#NavOverlayButton {
     background-color: rgba(0, 0, 0, 120);
@@ -390,12 +452,12 @@ QPushButton#NavOverlayButton:hover {
 QLabel#NavPositionLabel {
     background-color: rgba(0, 0, 0, 140);
     color: #ffffff;
-    border-radius: 4px;
-    padding: 2px 8px;
+    border-radius: ${pa-radius-sm};
+    padding: 2px ${pa-space-2};
 }
 QLabel#Badge {
-    padding: 2px 8px;
-    border-radius: 4px;
+    padding: 2px ${pa-space-2};
+    border-radius: ${pa-radius-sm};
 }
 QLabel#Badge[severity="success"] {
     color: ${pa-success-fg};
@@ -425,11 +487,11 @@ QLabel#Badge[severity="neutral"] {
 QFrame#Card {
     background-color: ${pa-bg-surface};
     border: 1px solid ${pa-border};
-    border-radius: 6px;
+    border-radius: ${pa-radius-md};
 }
 QFrame#Banner {
-    border-radius: 6px;
-    padding: 8px 12px;
+    border-radius: ${pa-radius-md};
+    padding: ${pa-space-2} ${pa-space-3};
 }
 QFrame#Banner[severity="info"] {
     color: ${pa-info-fg};
@@ -458,7 +520,7 @@ QFrame#Banner[severity="danger"] QLabel {
 QToolBar#Main {
     background-color: ${pa-bg-surface};
     border-bottom: 1px solid ${pa-border};
-    padding: 4px 8px;
+    padding: ${pa-space-1} ${pa-space-2};
     spacing: 6px;
 }
 QToolBar#Main::separator {
@@ -475,9 +537,9 @@ QListWidget#NavRail:focus {
     border: 1px solid palette(Highlight);
 }
 QListWidget#NavRail::item {
-    padding: 8px 12px;
-    margin: 2px 8px;
-    border-radius: 6px;
+    padding: ${pa-space-2} ${pa-space-3};
+    margin: 2px ${pa-space-2};
+    border-radius: ${pa-radius-md};
 }
 QListWidget#NavRail::item:hover {
     background-color: rgba(127, 127, 127, 0.18);
@@ -495,10 +557,10 @@ QPushButton#ActionCard {
     background-color: ${pa-bg-surface};
     color: ${pa-text-primary};
     border: 1px solid ${pa-border};
-    border-radius: 8px;
-    padding: 12px 14px;
+    border-radius: ${pa-radius-lg};
+    padding: ${pa-space-3} 14px;
     text-align: left;
-    font-size: 13px;
+    font-size: ${pa-font-body};
 }
 QPushButton#ActionCard:hover {
     border: 1px solid ${pa-accent};
@@ -525,7 +587,7 @@ QStatusBar QProgressBar::chunk {
 QProgressBar#BatchProgress {
     background-color: ${pa-card-fill-empty};
     border: 1px solid ${pa-border};
-    border-radius: 4px;
+    border-radius: ${pa-radius-sm};
     text-align: center;
     color: ${pa-text-primary};
     min-height: 16px;
@@ -536,20 +598,20 @@ QProgressBar#BatchProgress::chunk {
     border-radius: 3px;
 }
 QLabel#PageTitle {
-    font-size: 20px;
+    font-size: ${pa-font-page-title};
     font-weight: 600;
     color: ${pa-text-primary};
     background: transparent;
     border: none;
 }
 QLabel#PageSubtitle {
-    font-size: 12px;
+    font-size: ${pa-font-secondary};
     color: ${pa-text-secondary};
     background: transparent;
     border: none;
 }
 QLabel#SectionTitle {
-    font-size: 14px;
+    font-size: ${pa-font-section};
     font-weight: 600;
     color: ${pa-text-primary};
     background: transparent;
@@ -564,7 +626,7 @@ QLabel#StatValue {
 }
 QLabel#Glyph {
     font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
-    font-size: 14px;
+    font-size: ${pa-font-section};
     color: ${pa-text-secondary};
     background: transparent;
     border: none;
@@ -574,12 +636,12 @@ QTableWidget {
     alternate-background-color: rgba(127, 127, 127, 0.06);
     gridline-color: ${pa-border};
     border: 1px solid ${pa-border};
-    border-radius: 6px;
+    border-radius: ${pa-radius-md};
     selection-background-color: palette(Highlight);
     selection-color: palette(HighlightedText);
 }
 QTableWidget::item {
-    padding: 4px 8px;
+    padding: ${pa-space-1} ${pa-space-2};
     border: none;
 }
 /* ::item 一旦有样式规则，选中态的绘制就整体走 QSS——必须显式给出
@@ -594,7 +656,7 @@ QHeaderView::section {
     color: ${pa-text-secondary};
     border: none;
     border-bottom: 1px solid ${pa-border};
-    padding: 6px 8px;
+    padding: 6px ${pa-space-2};
     font-weight: 600;
 }
 QTableCornerButton::section {
@@ -611,9 +673,9 @@ QListWidget#CardList::item {
        未匹配=淡灰）；QSS 背景会覆盖模型笔刷。
        各消费者在渲染时显式给条目设置卡面底色，非染色条目观感不变。 */
     border: 1px solid ${pa-border};
-    border-radius: 6px;
+    border-radius: ${pa-radius-md};
     margin: 4px 2px;
-    padding: 8px;
+    padding: ${pa-space-2};
     color: ${pa-text-primary};
     /* Owner 2026-10-31：选中项内缘黑框＝原生焦点矩形（State_HasFocus）
        叠加在选中描边内——显式关掉 outline（导航 rail 同类问题同解）。 */
@@ -632,7 +694,7 @@ QListWidget#GroupGrid::item {
     /* 数据处理中心分组卡片（2.9.16 二轮：两级浏览的组卡面）。 */
     background-color: ${pa-bg-surface};
     border: 1px solid ${pa-border};
-    border-radius: 8px;
+    border-radius: ${pa-radius-lg};
     color: ${pa-text-primary};
     outline: none;
 }
@@ -647,13 +709,161 @@ QListWidget#GroupGrid::item:selected {
     color: ${pa-text-primary};
     outline: none;
 }
-QComboBox, QDateTimeEdit {
+/* ── 输入控件族统一（阶段 1 视觉统一）：QLineEdit/QSpinBox/QDoubleSpinBox/
+   QDateTimeEdit/QComboBox 单源同观感——surface/border/radius/padding 基线、
+   focus 环、disabled 态与输入选中色（品牌蓝＝palette(Highlight)，启动时
+   已盖章为 accent）。旧「QComboBox, QDateTimeEdit」基行与散落的 focus 行
+   由本组取代。 ── */
+QLineEdit, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QComboBox {
     background-color: ${pa-bg-surface};
     border: 1px solid ${pa-border};
-    border-radius: 4px;
-    padding: 3px 8px;
+    border-radius: ${pa-radius-sm};
+    padding: 3px ${pa-space-2};
+    selection-background-color: palette(Highlight);
+    selection-color: palette(HighlightedText);
+}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateTimeEdit:focus, QComboBox:focus {
+    border: 2px solid palette(Highlight);
+}
+QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QDateTimeEdit:disabled, QComboBox:disabled {
+    background-color: palette(Button);
+    color: palette(ButtonText);
+    border: 1px solid palette(Mid);
+}
+/* ── 复选/单选 indicator（阶段 1）：品牌 accent（杜绝系统紫——Owner 机器
+   系统 accent 为紫色，取证在案），unchecked/checked/disabled 三态显式。
+   checked 必须有可识别标记：checkbox＝白色对勾位图（运行期由
+   ``check_image_url`` 渲染进系统临时目录——零资源文件、零打包改动、渲染
+   探针实测；临时目录不可写时优雅降级为 Qt 内置对勾位图），radio＝QSS
+   径向渐变实心点（Qt QSS 渐变 stop 0＝圆心）。disabled 一律褪为 palette
+   中性（与按钮 disabled 语义一致），其中 checked 保留标记（灰底白勾 /
+   灰实心圆），不是无标记色块。 ── */
+QCheckBox, QRadioButton {
+    spacing: ${pa-space-2};
+}
+QCheckBox::indicator, QRadioButton::indicator {
+    width: ${pa-space-4};
+    height: ${pa-space-4};
+    border: 1px solid ${pa-border};
+    border-radius: ${pa-radius-sm};
+    background-color: ${pa-bg-surface};
+}
+QRadioButton::indicator {
+    border-radius: ${pa-radius-lg};
+}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {
+    border: 1px solid ${pa-accent};
+}
+QCheckBox::indicator:checked {
+    background-color: ${pa-accent};
+    border: 1px solid ${pa-accent};
+    image: url(${pa-check-image});
+}
+QRadioButton::indicator:checked {
+    border: 1px solid ${pa-accent};
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.9, fx:0.5, fy:0.5,
+        stop:0 ${pa-accent}, stop:0.35 ${pa-accent},
+        stop:0.45 ${pa-bg-surface}, stop:1 ${pa-bg-surface});
+}
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {
+    background-color: palette(Button);
+    border: 1px solid palette(Mid);
+}
+QCheckBox::indicator:checked:disabled {
+    background-color: ${pa-disabled-fill};
+    border: 1px solid ${pa-disabled-fill};
+    image: url(${pa-check-image});
+}
+QRadioButton::indicator:checked:disabled {
+    border: 1px solid palette(Mid);
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.9, fx:0.5, fy:0.5,
+        stop:0 ${pa-disabled-fill}, stop:0.35 ${pa-disabled-fill},
+        stop:0.45 palette(Button), stop:1 palette(Button));
+}
+/* ── 菜单与工具提示（阶段 1：基础 surface/border/text）── */
+QMenu {
+    background-color: ${pa-bg-surface};
+    color: ${pa-text-primary};
+    border: 1px solid ${pa-border};
+}
+QMenu::item {
+    padding: ${pa-space-1} ${pa-space-6};
+    background: transparent;
+}
+QMenu::item:selected {
+    background-color: ${pa-accent-soft};
+    color: ${pa-text-primary};
+}
+QMenu::separator {
+    height: 1px;
+    background-color: ${pa-border};
+    margin: ${pa-space-1} ${pa-space-2};
+}
+QToolTip {
+    background-color: ${pa-bg-surface};
+    color: ${pa-text-primary};
+    border: 1px solid ${pa-border};
+    padding: 2px ${pa-space-1};
 }
 """
+
+# QSS 占位符：checkbox checked 的白色对勾位图（运行期渲染，见
+# ``check_image_url``）。不是 token——机器相关路径不入 token 表。
+_CHECK_IMAGE_PLACEHOLDER = "${pa-check-image}"
+_CHECK_IMAGE_FILENAME = "check_white.png"
+# 优雅降级：Qt 内置对勾位图（绿色系）——仍为可识别勾，绝不退化为无标记色块。
+_QT_BUILTIN_CHECK_URL = (
+    ":/qt-project.org/styles/commonstyle/images/standardbutton-apply-16.png"
+)
+_check_image_url_cache: str | None = None
+_check_image_temp_dir: QTemporaryDir | None = None
+
+
+def _render_check_image(target: Path) -> bool:
+    """Render the white round-capped checkmark glyph (32px, 2x supersample).
+
+    QImage 落地不依赖 QApplication 实例（光栅内存绘制），headless 构建样式
+    表同样可用；白色勾在 accent 实底上双主题均可读。
+    """
+    image = QImage(32, 32, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#ffffff"), 4)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    path = QPainterPath()
+    path.moveTo(QPointF(7, 17))
+    path.lineTo(QPointF(13.5, 24))
+    path.lineTo(QPointF(25, 8.5))
+    painter.drawPath(path)
+    painter.end()
+    return image.save(str(target))
+
+
+def check_image_url() -> str:
+    """Return the QSS ``url()`` for the checkbox checked-state checkmark.
+
+    A process-owned ``QTemporaryDir`` provides a non-predictable, private path
+    and removes the bitmap on destruction. No repository resource or packaging
+    change is needed; failure falls back to Qt's built-in checkmark.
+    """
+    global _check_image_url_cache, _check_image_temp_dir
+    if _check_image_url_cache is not None:
+        return _check_image_url_cache
+    if _check_image_temp_dir is None:
+        _check_image_temp_dir = QTemporaryDir()
+    if _check_image_temp_dir.isValid():
+        target = Path(_check_image_temp_dir.path()) / _CHECK_IMAGE_FILENAME
+        try:
+            if _render_check_image(target):
+                _check_image_url_cache = target.as_posix()
+        except OSError:
+            pass
+    if _check_image_url_cache is None:
+        _check_image_url_cache = _QT_BUILTIN_CHECK_URL
+    return _check_image_url_cache
 
 
 def build_stylesheet(theme: str = THEME_LIGHT) -> str:
@@ -661,8 +871,10 @@ def build_stylesheet(theme: str = THEME_LIGHT) -> str:
     if theme not in _TOKENS:
         raise ValueError(f"unknown theme {theme!r}")
     qss = _STYLESHEET_TEMPLATE
-    for name, value in _TOKENS[theme].items():
-        qss = qss.replace("${" + name + "}", value)
+    for table in (_TOKENS[theme], SIZE_TOKENS):
+        for name, value in table.items():
+            qss = qss.replace("${" + name + "}", value)
+    qss = qss.replace(_CHECK_IMAGE_PLACEHOLDER, check_image_url())
     if "${" in qss:
         leftover = qss[qss.index("${"):qss.index("${") + 40]
         raise AssertionError(f"unresolved QSS token placeholder near {leftover!r}")
@@ -944,7 +1156,7 @@ def fluent_pixmap(
     发虚。字体缺失时返回空 QPixmap（调用方仅无图标，绝不崩溃）。
     """
     from PySide6.QtCore import QRectF
-    from PySide6.QtGui import QFont, QPainter, QPixmap
+    from PySide6.QtGui import QFont
 
     glyph = ICONS.get(name)
     if glyph is None:

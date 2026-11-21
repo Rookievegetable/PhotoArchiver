@@ -52,6 +52,11 @@ from photo_archiver.application.dtos.settings import (
     VALID_THEMES,
 )
 from photo_archiver.presentation.controllers.settings_controller import SettingsController
+from photo_archiver.presentation.visual_style import (
+    ROLE_PRIMARY,
+    ROLE_SECONDARY,
+    assign_role,
+)
 from photo_archiver.presentation.ui_text import (
     SETTINGS_BROWSE_BUTTON,
     SETTINGS_DIALOG_TITLE,
@@ -178,6 +183,12 @@ class SettingsDialog(QDialog):
         )
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self.reject)
+        save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if save_button is not None:
+            assign_role(save_button, ROLE_PRIMARY)
+        if cancel_button is not None:
+            assign_role(cancel_button, ROLE_SECONDARY)
 
         layout = QVBoxLayout(self)
         layout.addLayout(form)

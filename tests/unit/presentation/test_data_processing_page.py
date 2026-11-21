@@ -82,6 +82,16 @@ def test_empty_generation_shows_empty_state_and_disables_export(page, controller
     assert page._wall_model.rowCount() == 0  # 不展示照片
     assert not page._export_button.isEnabled()
     assert page._export_button.text() == text.DATA_CENTER_EXPORT_BUTTON
+    assert page._empty_state.action_button is not None
+
+
+def test_empty_state_action_requests_people_page(page):
+    requested = []
+    page.people_requested.connect(lambda: requested.append(True))
+
+    page._empty_state.action_button.click()
+
+    assert requested == [True]
 
 
 def test_initial_view_shows_groups_only_without_any_photos(page, controller):

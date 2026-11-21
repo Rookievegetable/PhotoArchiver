@@ -35,6 +35,7 @@ from photo_archiver.infrastructure.persistence.in_memory_user_settings_store imp
     InMemoryUserSettingsStore,
 )
 from photo_archiver.presentation.visual_style import (
+    SIZE_TOKENS,
     THEME_DARK,
     THEME_LIGHT,
     LightDark,
@@ -44,6 +45,7 @@ from photo_archiver.presentation.visual_style import (
     resolve_theme,
     set_active_theme,
     theme_tokens,
+    token,
 )
 
 # ── WCAG 2.x 对比度计算（P0-6 §3：计算函数入库为守护测试公用代码）──────────
@@ -388,3 +390,37 @@ def test_startup_theme_applied_by_application_bootstrap_wiring(clean_app_look) -
     assert apply_startup_theme(clean_app_look, service) == THEME_DARK
     assert isinstance(clean_app_look, QApplication)
     assert clean_app_look.styleSheet() != ""
+
+
+# ── 阶段 1 共享视觉规范：尺寸 token（主题无关阶梯）──────────────────────────
+
+
+def test_size_tokens_are_frozen_and_theme_independent() -> None:
+    """尺寸 token 阶梯冻结（间距/圆角/字号），双主题同值不随主题漂移。
+
+    theme_tokens() 合并尺寸键（亮暗一致）；token() 对尺寸键忽略主题参数；
+    两主题样式表产物都不残留占位符（含尺寸/对勾位图占位的完整替换）。
+    """
+    expected = {
+        "pa-space-1": "4px",
+        "pa-space-2": "8px",
+        "pa-space-3": "12px",
+        "pa-space-4": "16px",
+        "pa-space-6": "24px",
+        "pa-space-8": "32px",
+        "pa-radius-sm": "4px",
+        "pa-radius-md": "6px",
+        "pa-radius-lg": "8px",
+        "pa-font-secondary": "12px",
+        "pa-font-body": "13px",
+        "pa-font-section": "14px",
+        "pa-font-page-title": "20px",
+    }
+    assert SIZE_TOKENS == expected
+    for theme in (THEME_LIGHT, THEME_DARK):
+        tokens = theme_tokens(theme)
+        assert set(tokens) >= set(expected)
+        for name, value in expected.items():
+            assert tokens[name] == value
+            assert token(name, theme) == value
+        assert "${" not in build_stylesheet(theme)

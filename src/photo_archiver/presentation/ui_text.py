@@ -351,10 +351,13 @@ DATA_CENTER_RUN_LABEL = "聚类代际"
 DATA_CENTER_RUN_NONE = "（暂无聚类代际）"
 DATA_CENTER_EXPORT_BUTTON = "导出全部簇"
 DATA_CENTER_EXPORT_BUTTON_COUNTED = "导出全部簇（{count} 张）"
-DATA_CENTER_EMPTY_TEXT = (
-    "尚无人工终审通过的簇。\n在「人员与分组」页完成配对终审（确认/指派人员）后，"
+DATA_CENTER_EMPTY_TITLE = "尚无人工终审通过的簇"
+DATA_CENTER_EMPTY_DETAIL = (
+    "在「人员与分组」页完成配对终审（确认/指派人员）后，"
     "这里会按文件夹列出可导出的簇。"
 )
+DATA_CENTER_EMPTY_ACTION = "前往人员与分组"
+DATA_CENTER_EMPTY_TEXT = DATA_CENTER_EMPTY_TITLE + "。\n" + DATA_CENTER_EMPTY_DETAIL
 # 两级浏览（Owner 2026-11-04：先分组后照片；点缩略图看高清）。
 DATA_CENTER_CLUSTER_NAME = "簇{ordinal:02d} {person}"
 DATA_CENTER_CLUSTER_NAME_UNNAMED = "簇{ordinal:02d}"
