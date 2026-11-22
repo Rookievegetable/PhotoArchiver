@@ -337,9 +337,9 @@ class ClusterResultsDialog(QDialog):
         self._cluster_list.setMinimumWidth(300)
         # M9（布局重组解释内的容器样式化）：簇列表卡片化（QSS #CardList）。
         style_card_list(self._cluster_list)
-        # Owner 2026-10-31：不取键盘焦点——原生焦点矩形在选中卡片内缘画黑框
-        # （outline:none 双保险于 QSS）；鼠标选择/高亮语义不变。
-        self._cluster_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # CardList QSS suppresses native item outlines; the list itself keeps a
+        # visible brand focus ring for keyboard selection.
+        self._cluster_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # Owner 2026-11-01：样式表引擎丢模型底色画笔（渲染探针实证）——
         # 状态染色由委托显式补画（见 _StatusTintDelegate）。
         self._cluster_list.setItemDelegate(_StatusTintDelegate(self._cluster_list))
@@ -361,7 +361,7 @@ class ClusterResultsDialog(QDialog):
         else:
             self._member_list = QListWidget(self)
             style_card_list(self._member_list)
-            self._member_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self._member_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             body.addWidget(self._member_list, 3)
         layout.addLayout(body, 1)
 
@@ -414,8 +414,8 @@ class ClusterResultsDialog(QDialog):
         self._photo_grid.setSelectionMode(
             QAbstractItemView.SelectionMode.ExtendedSelection,
         )
-        self._photo_grid.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._photo_grid.itemDoubleClicked.connect(self._on_photo_double_clicked)
+        self._photo_grid.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._photo_grid.itemActivated.connect(self._on_photo_double_clicked)
         layout.addWidget(self._photo_grid, 1)
 
         # Owner 2026-10-31：忽略/恢复面板按钮撤除（详情内入口保留）。
@@ -1020,10 +1020,11 @@ class ClusterResultsDialog(QDialog):
                 skip_by_reason.setdefault(reason, []).append(label)
             else:
                 exec_lines.append(f"· 执行 {label}")
-        lines = [
+        summary = (
             f"操作：{action}（共 {len(plan)} 项：执行 {len(exec_lines)}、"
-            f"跳过 {len(plan) - len(exec_lines)}）",
-        ]
+            f"跳过 {len(plan) - len(exec_lines)}）"
+        )
+        lines = [summary]
         lines.extend(exec_lines)
         # Owner 2026-10-31 防呆：已通过的组按原因归组提示（如「已确认，
         # 无需重复」＝已通过；「未指派人员」＝无法直接通过），只确认其余。
@@ -1033,7 +1034,9 @@ class ClusterResultsDialog(QDialog):
             lines.append(extra_note)
         box = QMessageBox(self)
         box.setWindowTitle(text.CLUSTER_PAIRING_CONFIRM_PLAN_TITLE)
-        box.setText("\n".join(lines))
+        box.setText(summary)
+        box.setInformativeText(text.CLUSTER_PAIRING_CONFIRM_PLAN_DETAIL_HINT)
+        box.setDetailedText("\n".join(lines))
         box.setStandardButtons(
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
         )

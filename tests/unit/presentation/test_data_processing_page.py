@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 from photo_archiver.application.dtos.cluster_results import (
@@ -124,13 +125,29 @@ def test_click_group_opens_thumbnail_wall(page, controller, photo_services):
     page.refresh()
 
     page._group_list.item(0).setSelected(True)
-    page._on_group_clicked(page._group_list.item(0))
+    assert page._group_list.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    page._group_list.itemActivated.emit(page._group_list.item(0))
 
     assert page._views.currentIndex() == 1  # 照片视图
     assert page._wall_model.rowCount() == 2
     assert "簇03" in page._cluster_title.text() and "2 张照片" in page._cluster_title.text()
     assert photo_services.status_badges.call_count == 1
     assert photo_services.load_thumbnail.call_count == 2
+
+
+def test_group_double_activation_does_not_reload_after_click(page, controller, photo_services):
+    controller.list_runs.return_value = [Mock(id=uuid4())]
+    cluster = _cluster(3, "张三", 1)
+    controller.list_approved_clusters.return_value = [cluster]
+    controller.photo_for.side_effect = lambda photo_id: _entity(photo_id, "one.jpg")
+    page.refresh()
+    item = page._group_list.item(0)
+
+    page._group_list.itemClicked.emit(item)
+    page._group_list.itemActivated.emit(item)
+
+    assert page._views.currentIndex() == 1
+    assert photo_services.status_badges.call_count == 1
 
 
 def test_click_group_with_unresolvable_photos_falls_back_to_empty(page, controller):
@@ -176,7 +193,7 @@ def test_photo_double_click_opens_detail_dialog(page, controller, monkeypatch):
         ) or fake_dialog,
     )
     index = page._wall_model.index(0, 0)
-    page._on_photo_double_clicked(index)
+    page._wall.activated.emit(index)
 
     assert opened["photo"] is entity
     assert fake_dialog.exec.call_count == 1
@@ -260,6 +277,10 @@ def test_read_failure_has_inline_retry_and_recovers(page, controller):
     assert page._views.currentIndex() == 3
     assert "database offline" in page._error_state._detail_label.text()
     assert not page._export_button.isEnabled()
+    page.set_busy(True)
+    assert not page._error_state.action_button.isEnabled()
+    page.set_busy(False)
+    assert page._error_state.action_button.isEnabled()
 
     run = Mock(id=uuid4())
     controller.list_runs.side_effect = None

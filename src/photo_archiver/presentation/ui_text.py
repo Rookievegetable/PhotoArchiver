@@ -729,6 +729,7 @@ CLUSTER_PAIRING_BATCH_DONE = "成功 {succeeded} · 跳过 {skipped} · 失败 {
 CLUSTER_PAIRING_BATCH_DETAIL = "{details}"
 CLUSTER_PAIRING_UNMATCHED = "未匹配"
 CLUSTER_PAIRING_CONFIRM_PLAN_TITLE = "批量操作确认"
+CLUSTER_PAIRING_CONFIRM_PLAN_DETAIL_HINT = "展开详细信息可逐项核对执行与跳过计划。"
 CLUSTER_PAIRING_IGNORE_SCOPE = (
     "将忽略 {count} 张照片（仅当前聚类代际）：\n"
     "· 这些照片在本代际内将不再参与后续建议生成；\n"

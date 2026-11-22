@@ -548,6 +548,7 @@ QListWidget#NavRail::item {
     padding: ${pa-space-2} ${pa-space-3};
     margin: 2px ${pa-space-2};
     border-radius: ${pa-radius-md};
+    outline: none;
 }
 QListWidget#NavRail::item:hover {
     background-color: rgba(127, 127, 127, 0.18);
@@ -716,6 +717,9 @@ QListWidget#GroupGrid::item:selected {
     border: 1px solid ${pa-accent};
     color: ${pa-text-primary};
     outline: none;
+}
+QListWidget#CardList:focus, QListWidget#GroupGrid:focus, QListView#PhotoWall:focus {
+    border: 1px solid palette(Highlight);
 }
 /* ── 标签页与展开控件：普通/悬停/选中/禁用均显式配色，避免原生白字白底。 ── */
 QTabWidget::pane {

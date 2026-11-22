@@ -1003,7 +1003,7 @@ def test_overview_page_renders_banner_and_five_step_cards(qtbot) -> None:
 def test_overview_five_step_strip_geometry(qtbot) -> None:
     """阶段 2 §4-B 几何：五步横排——等宽、默认内容宽不溢出、窄窗不溢出。
 
-    主窗口默认 1200x800，减 150px 导航 rail 与边框后页面约 1026px 宽；
+    主窗口默认 1200x800，减 168px 导航 rail 与边框后页面约 1026px 宽；
     五张等宽卡 + 4×12px 间距 + 2×24px 页边距必须全部落在页面内（说明文字
     靠换行收敛高度，不引入自研 FlowLayout）。
     """

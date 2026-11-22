@@ -16,6 +16,8 @@ import pytest
 pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QCommandLinkButton,
     QFrame,
@@ -267,6 +269,37 @@ def test_navigation_switches_between_the_five_pages(nav) -> None:
     assert window._pages.currentIndex() == 4  # 数据工具
     window._nav_list.setCurrentRow(0)
     assert window._pages.currentIndex() == 0
+
+
+def test_navigation_supports_keyboard_focus_and_arrow_selection(nav, qtbot) -> None:
+    window = nav.window
+    assert window._nav_list.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    window._nav_list.setFocus()
+
+    qtbot.keyClick(window._nav_list, Qt.Key.Key_Down)
+
+    assert window._nav_list.currentRow() == 1
+    assert window._pages.currentIndex() == 2
+
+
+def test_longest_navigation_label_fits_rail_content_width(nav) -> None:
+    window = nav.window
+    metrics = QFontMetrics(window._nav_list.font())
+    required = (
+        metrics.horizontalAdvance(text.NAV_DATA_PROCESSING)
+        + window._nav_list.iconSize().width()
+        + 48  # 图标间距、QSS padding/margin 与选中左缘
+    )
+    assert required <= window._nav_list.width()
+
+
+def test_main_window_keeps_requested_1200px_width(nav, qtbot) -> None:
+    window = nav.window
+    window.resize(1200, 800)
+    qtbot.wait(50)
+
+    assert window.width() == 1200
+    assert window.height() == 800
 
 
 def test_data_processing_nav_switches_to_persistent_page(nav) -> None:

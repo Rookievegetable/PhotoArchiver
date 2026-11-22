@@ -150,7 +150,7 @@ def test_detail_dialog_opens_for_double_clicked_photo(library, monkeypatch) -> N
         module, "PhotoDetailDialog",
         lambda *args, **kwargs: SimpleNamespace(exec=exec_mock),
     )
-    window._on_photo_double_clicked(index)
+    window._photo_list.activated.emit(index)
     exec_mock.assert_called_once()
 
 

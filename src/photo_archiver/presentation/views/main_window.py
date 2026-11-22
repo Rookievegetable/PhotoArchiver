@@ -534,12 +534,10 @@ class MainWindow(QMainWindow):
             self._nav_icons_normal.append(normal_icon)
             self._nav_icons_selected.append(selected_icon)
             self._nav_list.addItem(QListWidgetItem(normal_icon, label))
-        self._nav_list.setFixedWidth(150)
-        # Owner 2026-10-30：选中项不再显示系统焦点黑框（Windows 11 样式在
-        # 有焦点的当前项上绘制焦点矩形）——导航 rail 不取键盘焦点；鼠标点击
-        # 选择/currentRowChanged/高亮语义全部不受影响（焦点策略只管制键盘
-        # 焦点获取）。
-        self._nav_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._nav_list.setFixedWidth(168)  # 六字导航在 100–150% 缩放均不裁切
+        # Keyboard navigation uses the list-level brand focus ring; item-level
+        # native focus rectangles are suppressed by NavRail QSS outline:none.
+        self._nav_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._nav_list.currentRowChanged.connect(self._on_nav_changed)
 
         self._pages = QStackedWidget(self)
@@ -772,8 +770,8 @@ class MainWindow(QMainWindow):
         self._photo_list_stack.addWidget(busy_label)  # index 3: 任务中
         layout.addWidget(self._photo_list_stack, 1)
 
-        # Batch 4：双击照片打开只读详情（大预览 + 元数据，无同步原图 IO）。
-        self._photo_list.doubleClicked.connect(self._on_photo_double_clicked)
+        # activated unifies double-click and Enter without opening two dialogs.
+        self._photo_list.activated.connect(self._on_photo_double_clicked)
 
         # Wire thumbnail loads → model now that _photo_list_model exists.
         self._photo_list_controller.thumbnail_loaded.connect(

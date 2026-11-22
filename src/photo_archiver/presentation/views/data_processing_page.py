@@ -211,8 +211,9 @@ class DataProcessingPage(QWidget):
         self._group_list.setGridSize(_GROUP_GRID_CELL)
         self._group_list.setSpacing(12)
         self._group_list.setIconSize(QSize(36, 36))
-        self._group_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._group_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._group_list.itemClicked.connect(self._on_group_clicked)
+        self._group_list.itemActivated.connect(self._on_group_activated)
         return self._group_list
 
     def _build_photos_view(self) -> QWidget:
@@ -245,7 +246,7 @@ class DataProcessingPage(QWidget):
         self._wall.setSpacing(8)
         self._wall.setItemDelegate(PhotoThumbnailDelegate(self._wall))
         self._wall.setMouseTracking(True)
-        self._wall.doubleClicked.connect(self._on_photo_double_clicked)
+        self._wall.activated.connect(self._on_photo_double_clicked)
 
         self._wall_stack = QStackedWidget(page)
         self._wall_stack.addWidget(self._wall)  # index 0: 缩略图墙
@@ -309,6 +310,8 @@ class DataProcessingPage(QWidget):
         """Gray the export entry while any window task runs（窗口任务联动）."""
         self._busy = busy
         self._refresh_button.setEnabled(not busy)
+        if self._error_state.action_button is not None:
+            self._error_state.action_button.setEnabled(not busy)
         self._export_button.setEnabled(
             not busy and self._total_photo_count() > 0,
         )
@@ -438,6 +441,11 @@ class DataProcessingPage(QWidget):
     def _show_groups(self) -> None:
         """Back to the folder-card grid."""
         self._views.setCurrentIndex(0 if self._clusters else 2)
+
+    def _on_group_activated(self, item: QListWidgetItem) -> None:
+        """Open on Enter; the preceding click already handles double-click."""
+        if self._views.currentIndex() == 0:
+            self._on_group_clicked(item)
 
     def _on_group_clicked(self, item: QListWidgetItem) -> None:
         """Open the clicked cluster's thumbnail wall."""

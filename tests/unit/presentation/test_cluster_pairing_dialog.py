@@ -15,7 +15,7 @@ import math
 import time
 from datetime import datetime
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QMessageBox
 from uuid import uuid4
@@ -732,6 +732,10 @@ def test_batch_pass_plan_dialog_lists_cluster_info(qtbot, monkeypatch):
             pass
         def setText(self, body_text):
             shown.append(body_text)
+        def setInformativeText(self, _text):
+            pass
+        def setDetailedText(self, body_text):
+            shown.append(body_text)
         def setStandardButtons(self, *_args):
             pass
         def setDefaultButton(self, *_args):
@@ -744,7 +748,8 @@ def test_batch_pass_plan_dialog_lists_cluster_info(qtbot, monkeypatch):
         _PlanBox,
     )
     dialog._on_batch_pass_clicked()
-    assert any("批量通过" in body_text and "第 1 组" in body_text for body_text in shown)
+    assert any("批量通过" in body_text for body_text in shown)
+    assert any("第 1 组" in body_text for body_text in shown)
     # 取消 → 零写入（仍为 suggested）。
     assert dialog._assignments_by_cluster()[clusters[0].id].status == "suggested"
 
@@ -848,7 +853,7 @@ def test_detail_dialog_carries_embedded_navigation(qtbot, tmp_path):
     assert not hasattr(dialog, "_detail_prev_button")
     assert not hasattr(dialog, "_detail_next_button")
 
-    dialog._photo_grid.itemDoubleClicked.emit(dialog._photo_grid.item(0))
+    dialog._photo_grid.itemActivated.emit(dialog._photo_grid.item(0))
     assert dialog._detail_dialog is not None
     # 装置每组一簇一照片：计数如实反映组内照片数。
     assert "第 1 / 1 张" in dialog._detail_dialog._navigation_position_label.text()
@@ -863,7 +868,7 @@ def test_generation_switch_closes_open_detail(qtbot, tmp_path):
     """P6：切换代际 = 快照失效——已打开的详图自动关闭并回收。"""
     dialog, _photo_a, _photo_b = _two_photo_dialog(qtbot, tmp_path)
     other_index = 1 if dialog._generation_combo.currentIndex() == 0 else 0
-    dialog._photo_grid.itemDoubleClicked.emit(dialog._photo_grid.item(0))
+    dialog._photo_grid.itemActivated.emit(dialog._photo_grid.item(0))
     assert dialog._detail_dialog is not None
 
     dialog._generation_combo.setCurrentIndex(other_index)
@@ -879,7 +884,7 @@ def test_generation_switch_closes_open_detail(qtbot, tmp_path):
 def test_refresh_closes_open_detail(qtbot, tmp_path):
     """P6：refresh（簇列表重载入口）同样关闭已打开的详图。"""
     dialog, _photo_a, _photo_b = _two_photo_dialog(qtbot, tmp_path)
-    dialog._photo_grid.itemDoubleClicked.emit(dialog._photo_grid.item(0))
+    dialog._photo_grid.itemActivated.emit(dialog._photo_grid.item(0))
     assert dialog._detail_dialog is not None
 
     dialog.refresh()
@@ -891,7 +896,7 @@ def test_refresh_closes_open_detail(qtbot, tmp_path):
 def test_detail_nav_missing_photo_reports_and_keeps_index(qtbot, tmp_path):
     """P6：目标照片构建不出详图 → 可见反馈且不推进索引（不静默、不跳位）。"""
     dialog, _photo_a, _photo_b = _two_photo_dialog(qtbot, tmp_path)
-    dialog._photo_grid.itemDoubleClicked.emit(dialog._photo_grid.item(0))
+    dialog._photo_grid.itemActivated.emit(dialog._photo_grid.item(0))
     assert dialog._detail_dialog is not None
     assert dialog._detail_index == 0
     feedback_before = dialog._feedback_label.text()
@@ -1019,7 +1024,8 @@ def test_detail_dialog_toggle_ignore_keeps_detail_open(tmp_path, qtbot):
     dialog = harness.build_dialog(qtbot)
     dialog.refresh()
     dialog._cluster_list.setCurrentRow(0)
-    dialog._on_photo_double_clicked(dialog._photo_grid.item(0))
+    assert dialog._photo_grid.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    dialog._photo_grid.itemActivated.emit(dialog._photo_grid.item(0))
     detail = dialog._detail_dialog
     assert detail is not None
     assert detail.isVisible()
@@ -1146,6 +1152,39 @@ def test_batch_pass_runs_through_task_pipeline(tmp_path, qtbot, monkeypatch):
     assert not dialog._busy
     latest = dialog._assignments_by_cluster()[clusters[0].id]
     assert latest.status == ASSIGNMENT_STATUS_CONFIRMED
+
+
+def test_batch_plan_uses_scrollable_details_and_cancel_default(qtbot, monkeypatch):
+    harness = _Harness()
+    _suggest, workbench, _ignore, results, roster = harness.build_services()
+    dialog = ClusterResultsDialog(
+        results, harness.recognition_run.id,
+        suggest_service=_suggest, workbench_service=workbench,
+        ignore_service=_ignore, list_persons=roster,
+    )
+    qtbot.addWidget(dialog)
+    plan = [
+        (uuid4(), f"簇{index:02d}", "confirm", None)
+        for index in range(40)
+    ]
+    plan.append((uuid4(), "簇已确认", "skip", "已确认，无需重复"))
+    captured = {}
+
+    def cancel_and_capture(box):
+        captured["text"] = box.text()
+        captured["detail"] = box.detailedText()
+        captured["cancel_default"] = (
+            box.defaultButton() is box.button(QMessageBox.StandardButton.Cancel)
+        )
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "exec", cancel_and_capture)
+
+    assert not dialog._show_batch_plan(plan, "批量通过")
+    assert "共 41 项：执行 40、跳过 1" in captured["text"]
+    assert "簇39" in captured["detail"]
+    assert "簇已确认" in captured["detail"]
+    assert captured["cancel_default"]
 
 
 def test_batch_progress_bar_lifecycle(qtbot):

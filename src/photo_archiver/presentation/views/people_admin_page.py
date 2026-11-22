@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from loguru import logger
-from PySide6.QtCore import Qt, QSignalBlocker, Signal
+from PySide6.QtCore import QSize, Qt, QSignalBlocker, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -210,6 +210,16 @@ class _ReorderableTable(QTableWidget):
     """
 
     rows_dropped = Signal(int, int)  # (source_row, target_row)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802  # Qt virtual method
+        """Let narrow windows use the existing horizontal scrollbar.
+
+        The complete nine-column width remains the preferred sizeHint, not a
+        hard window minimum; otherwise one dense page enlarges every page in
+        the main QStackedWidget beyond 1200px.
+        """
+        hint = super().minimumSizeHint()
+        return QSize(420, hint.height())
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """Configure the table for extended (multi-row) selection with row dragging."""
@@ -411,8 +421,9 @@ class PeopleAdminPage(QWidget):
         self._batch_combo.currentIndexChanged.connect(self._on_batch_selected)
         review_row.addWidget(self._batch_combo)
         self._batch_hint = QLabel(text.PEOPLE_PAGE_BATCH_FILTER_HINT, self)
-        review_row.addWidget(self._batch_hint)
-        review_row.addStretch()
+        self._batch_hint.setWordWrap(True)
+        self._batch_hint.setToolTip(text.PEOPLE_PAGE_BATCH_FILTER_HINT)
+        review_row.addWidget(self._batch_hint, 1)
         layout.addLayout(review_row)
 
         # 工具栏固定两行（阶段 2）：第一行＝新增/导入＋编辑/上移/下移；
