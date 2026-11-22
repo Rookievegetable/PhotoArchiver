@@ -1,8 +1,10 @@
 """按簇文件夹导出服务 — 数据处理中心的导出用例（2026-11-03）.
 
 把已人工终审簇的成员照片**复制**（绝不移动）到用户选择的目录，每簇一个
-文件夹：``{destination}/簇{ordinal:02d}_{person_name}/{original_name}``。
-与既有 ``ArchivePhotosService``（{人名}/{日期} 布局 + ArchiveRecord 台账）
+文件夹：有指派人员时用净化后的人员名
+（``{destination}/{person_name}/{original_name}``），未指派人员回落
+``簇{ordinal:02d}``。与既有 ``ArchivePhotosService``（{人名}/{日期} 布局
++ ArchiveRecord 台账）
 是两条独立通路：
 
 - 本服务面向"所见即所得"的簇文件夹交付，不写 ArchiveRecord——布局不同，
@@ -94,9 +96,9 @@ class ClusterFolderExportService:
     ) -> FolderExportPlan:
         """Build the copy plan: one folder per cluster, deduplicated photo targets.
 
-        文件夹名 = ``簇{ordinal:02d}`` + （人名存在时）``_{person_name}``，
-        经 ``sanitize_windows_filename`` 净化（净化结果可能为空——空段回落
-        纯序号名，绝不产出空路径段）。计划内不同照片撞目标名时协商
+        文件夹名优先使用经 ``sanitize_windows_filename`` 净化的人员名（Owner
+        2026-11-22：去掉人名前的簇名）；未指派人员或净化结果为空时回落
+        ``簇{ordinal:02d}``，绝不产出空路径段。计划内不同照片撞目标名时协商
         ``.dup-N`` 兄弟名；快照缺失（photo_path 为空，见
         :func:`is_exportable_photo_path`）的照片不入计划。
         """
@@ -179,8 +181,10 @@ class ClusterFolderExportService:
 
     @staticmethod
     def _cluster_folder_name(cluster: ApprovedClusterView) -> str:
-        """Return the sanitized per-cluster folder name（簇NN[_人名]）."""
-        ordinal = f"簇{cluster.ordinal:0{_ORDINAL_WIDTH}d}"
+        """Return the export folder name（人名优先，未指派回落簇NN）."""
         if cluster.person_name:
-            return sanitize_windows_filename(f"{ordinal}_{cluster.person_name}")
+            sanitized_person = sanitize_windows_filename(cluster.person_name)
+            if sanitized_person:
+                return sanitized_person
+        ordinal = f"簇{cluster.ordinal:0{_ORDINAL_WIDTH}d}"
         return sanitize_windows_filename(ordinal) or ordinal

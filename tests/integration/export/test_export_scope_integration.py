@@ -281,9 +281,9 @@ class TestFilteredCsv:
     ) -> None:
         """FILTERED + held criteria exports exactly the criteria main set.
 
-        The criteria flows: FilterBar handler → ``_current_criteria`` hold
-        point → dialog ``active_criteria`` → controller → task → service →
-        ``PhotoRepository.search`` (real SQL) → derived sections → real CSV.
+        The desktop entry now selects approved clustering generations, so this
+        integration retains the general-export controller→task→service chain by
+        invoking the controller directly with the same held criteria.
         """
         context = make_sqlite_context("filtered_csv.db")
         seeded = _seed_scope_database(context.repositories)
@@ -295,14 +295,13 @@ class TestFilteredCsv:
         assert window._current_criteria is _PENDING_CRITERIA
 
         output_path = tmp_path / "filtered.csv"
-        created = _stub_dialog(monkeypatch, output_path, ExportScope.FILTERED, "csv")
-
-        window._export_action.trigger()
-
-        # F5: the handler forwarded the held snapshot into the dialog.
-        assert created and created[0].active_criteria is _PENDING_CRITERIA
-        qtbot.waitUntil(lambda: window._export_action.isEnabled(), timeout=_WAIT_TERMINAL_MS)
-        assert window._status_label.text() == "导出完成"
+        window._export_controller.export(
+            output_path,
+            scope=ExportScope.FILTERED,
+            format_name="csv",
+            criteria=_PENDING_CRITERIA,
+        )
+        qtbot.waitUntil(lambda: output_path.exists(), timeout=_WAIT_TERMINAL_MS)
 
         # ── Real file, re-parsed with csv.reader ───────────────────────────
         assert output_path.exists()
@@ -470,11 +469,11 @@ class TestCurrentBatchRejection:
     def test_current_batch_rejected_through_real_ui_chain(
         self, qtbot, make_sqlite_context, tmp_path, monkeypatch,
     ) -> None:
-        """UI-bypassed CURRENT_BATCH: real chain fails honestly, no fallback file.
+        """CURRENT_BATCH fails honestly through the controller task chain.
 
-        The real dialog disables this radio (Commit 3); here the boundary
-        double bypasses it to prove the deeper Task → Service guard is
-        reachable and produces no export file and no silent ALL/FILTERED run.
+        The desktop entry now selects approved clustering generations; this
+        test retains the general-export failure surface by submitting the
+        contract-breaking scope directly through the production controller.
         """
         context = make_sqlite_context("current_batch.db")
         _seed_scope_database(context.repositories)
@@ -491,14 +490,15 @@ class TestCurrentBatchRejection:
 
         monkeypatch.setattr(QMessageBox, "warning", staticmethod(_warning))
         output_path = tmp_path / "current_batch.csv"
-        _stub_dialog(monkeypatch, output_path, ExportScope.CURRENT_BATCH, "csv")
+        runnable = window._export_controller.export(
+            output_path,
+            scope=ExportScope.CURRENT_BATCH,
+            format_name="csv",
+        )
+        runnable.signals.failed.connect(window._on_terminal)
 
-        window._export_action.trigger()
-
-        qtbot.waitUntil(lambda: window._export_action.isEnabled(), timeout=_WAIT_TERMINAL_MS)
-        assert window._status_label.text() == "导出失败。"
+        qtbot.waitUntil(lambda: bool(warnings), timeout=_WAIT_TERMINAL_MS)
         # The contract error message reaches the user surface verbatim.
-        assert warnings, "QMessageBox.warning must surface the TaskFailed event"
         assert warnings[0][0] == "导出失败。"
         assert "CURRENT_BATCH is deferred" in warnings[0][1]
         assert "refusing to silently fall back to ALL" in warnings[0][1]
@@ -537,12 +537,11 @@ class TestFilteredWithoutCriteriaRejection:
     def test_filtered_without_criteria_rejected_through_real_ui_chain(
         self, qtbot, make_sqlite_context, tmp_path, monkeypatch,
     ) -> None:
-        """UI chain with no held filter: controller forwards None → honest failure.
+        """Controller chain with no snapshot: honest failure through signals.
 
-        Not just the dialog disable (Commit 3, first invariant layer): the
-        real MainWindow holds ``_current_criteria=None``, the handler forwards
-        ``criteria=None`` per F5, and the Service's second invariant layer
-        rejects — proving the guard is a real application-chain invariant.
+        The desktop entry now selects approved clustering generations; this
+        test retains the general-export controller→task→service invariant by
+        submitting the controller call directly without a criteria snapshot.
         """
         context = make_sqlite_context("filtered_none.db")
         _seed_scope_database(context.repositories)
@@ -560,15 +559,15 @@ class TestFilteredWithoutCriteriaRejection:
 
         monkeypatch.setattr(QMessageBox, "warning", staticmethod(_warning))
         output_path = tmp_path / "filtered_none.csv"
-        created = _stub_dialog(monkeypatch, output_path, ExportScope.FILTERED, "csv")
+        runnable = window._export_controller.export(
+            output_path,
+            scope=ExportScope.FILTERED,
+            format_name="csv",
+            criteria=None,
+        )
+        runnable.signals.failed.connect(window._on_terminal)
 
-        window._export_action.trigger()
-
-        # The handler forwarded the None snapshot verbatim (F5).
-        assert created and created[0].active_criteria is None
-        qtbot.waitUntil(lambda: window._export_action.isEnabled(), timeout=_WAIT_TERMINAL_MS)
-        assert window._status_label.text() == "导出失败。"
-        assert warnings, "QMessageBox.warning must surface the TaskFailed event"
+        qtbot.waitUntil(lambda: bool(warnings), timeout=_WAIT_TERMINAL_MS)
         assert "FILTERED requires a PhotoSearchCriteria snapshot" in warnings[0][1]
         assert not output_path.exists()
 

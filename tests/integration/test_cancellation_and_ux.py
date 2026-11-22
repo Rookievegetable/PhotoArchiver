@@ -18,6 +18,7 @@ WorkerTask 的边界 raise_if_cancelled 才触发 cancelled——这是确定性
 
 import threading
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -25,7 +26,6 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from photo_archiver.application.dtos import ImportConfirmResult
-from photo_archiver.application.dtos.export import ExportScope
 from photo_archiver.presentation.views import main_window as main_window_module
 from photo_archiver.presentation.views.import_preview_dialog import CONFIRM_SYNC_LIMIT
 from photo_archiver.presentation.views.main_window import MainWindow
@@ -95,18 +95,29 @@ def test_import_cancel_resets_ui(qtbot, make_sqlite_context, monkeypatch, tmp_pa
     assert window._active_runnable is None  # N-9: 终态清零
 
 
-class _BlockingExportService:
-    """Block inside export() — the real ExportTask boundary then raises cancelled."""
+class _BlockingClusterFolderExportService:
+    """Block inside execute() — the real cluster export task then cancels."""
 
-    def __init__(self) -> None:
+    def __init__(self, destination: Path) -> None:
         self.entered = threading.Event()
         self.release = threading.Event()
-        self.output_written: list[str] = []
+        self.destination = destination
 
-    def export(self, exporter, output_path, scope, criteria=None, photo_ids=None):  # noqa: ANN001
+    def plan(self, destination, clusters):  # noqa: ANN001
+        from photo_archiver.application.services.cluster_folder_export_service import (
+            FolderExportPlan,
+        )
+
+        return FolderExportPlan(destination=destination, items=())
+
+    def execute(self, plan, progress=None):  # noqa: ANN001
         self.entered.set()
         self.release.wait(timeout=10)
-        return str(output_path)
+        from photo_archiver.application.services.cluster_folder_export_service import (
+            FolderExportResult,
+        )
+
+        return FolderExportResult(exported=0, skipped=0, failed=0)
 
 
 def test_export_cancel_resets_ui_and_writes_no_file(
@@ -116,37 +127,40 @@ def test_export_cancel_resets_ui_and_writes_no_file(
     window = MainWindow(context)
     qtbot.addWidget(window)
 
-    blocking = _BlockingExportService()
-    monkeypatch.setattr(window._export_controller, "_service", blocking)
-    output_path = tmp_path / "cancelled_export.csv"
+    destination = tmp_path / "cluster-export"
+    blocking = _BlockingClusterFolderExportService(destination)
+    monkeypatch.setattr(window._data_center_controller, "_folder_export", blocking)
 
-    class _FakeExportDialog:
-        def __init__(self, output_path: Path) -> None:
-            self._output_path = output_path
+    from photo_archiver.application.dtos.cluster_results import (
+        ApprovedClusterPhoto,
+        ApprovedClusterView,
+    )
+
+    clusters = [
+        ApprovedClusterView(
+            cluster_id=uuid4(), ordinal=0, person_id=uuid4(),
+            person_name="测试", photos=(
+                ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/a.jpg"),
+            ),
+        ),
+    ]
+
+    class _FakeClusterExportDialog:
+        def __init__(self, **kwargs) -> None:
+            self.destination = destination
+            self.clusters = clusters
 
         def exec(self) -> int:
             return 1  # Accepted
 
-        @property
-        def output_path(self) -> Path:
-            return self._output_path
-
-        @property
-        def scope(self) -> ExportScope:
-            return ExportScope.ALL
-
-        @property
-        def format_name(self) -> str:
-            return "csv"
-
     monkeypatch.setattr(
         main_window_module,
-        "ExportDialog",
-        lambda parent=None, active_criteria=None, **kwargs: _FakeExportDialog(output_path),
+        "ClusterExportDialog",
+        lambda **kwargs: _FakeClusterExportDialog(**kwargs),
     )
 
     window._on_export_clicked()  # 真实处理器：提交 + cancelled 接线 + Cancel 使能
-    assert blocking.entered.wait(timeout=5), "worker never reached export()"
+    assert blocking.entered.wait(timeout=5), "worker never reached cluster export execute()"
 
     window._on_cancel_clicked()
     blocking.release.set()
@@ -157,7 +171,7 @@ def test_export_cancel_resets_ui_and_writes_no_file(
     assert not window._cancel_action.isEnabled()
     assert window._export_action.isEnabled()
     assert window._active_runnable is None
-    assert not output_path.exists()  # 无半文件：桩未写盘 + 原子写保障
+    assert not destination.exists()  # 阻塞桩未写盘，取消无半成品
 
 
 def test_empty_state_placeholder_toggles_with_photo_rows(

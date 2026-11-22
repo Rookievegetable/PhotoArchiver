@@ -74,15 +74,16 @@ def _view(ordinal, person, photos):
     )
 
 
-def test_plan_names_folders_after_cluster_and_person(service):
-    view = _view(3, "张三", [
+def test_plan_names_folders_after_person_without_cluster_prefix(service):
+    """Owner 2026-11-22：人名文件夹不再带「簇NN_」前缀。"""
+    view = _view(3, "1曹敬文", [
         ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/IMG_1001.jpg"),
     ])
 
     plan = service.plan(Path("D:/out"), [view])
 
     assert plan.photo_count == 1
-    assert plan.items[0].target == Path("D:/out/簇03_张三/IMG_1001.jpg")
+    assert plan.items[0].target == Path("D:/out/1曹敬文/IMG_1001.jpg")
     assert plan.items[0].source == Path("D:/lib/IMG_1001.jpg")
 
 
@@ -105,7 +106,7 @@ def test_plan_sanitizes_person_name(service):
 
     folder = plan.items[0].target.parent.name
     assert ":" not in folder and "?" not in folder
-    assert folder.startswith("簇01_")
+    assert not folder.startswith("簇01_")
 
 
 def test_plan_negotiates_sibling_for_intra_plan_name_clash(service):
@@ -141,7 +142,7 @@ def test_plan_negotiates_three_same_named_photos_without_gap(service):
 
 def test_plan_negotiation_avoids_on_disk_conflicts(service, store):
     """协商同时避开磁盘已占用：候选已存在 → 跳到下一个连号兄弟。"""
-    store.existing.add(Path("D:/out/簇02_李四/IMG.dup-1.jpg"))
+    store.existing.add(Path("D:/out/李四/IMG.dup-1.jpg"))
     view = _view(2, "李四", [
         ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/a/IMG.jpg"),
         ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/b/IMG.jpg"),
@@ -173,6 +174,23 @@ def test_execute_exports_three_same_named_photos_uniquely(service, store, tmp_pa
     assert len({item.target for item in plan.items}) == 3
     copied_targets = [target for _, target in store.copied]
     assert len(set(copied_targets)) == 3
+
+
+def test_same_person_clusters_share_one_person_folder(service):
+    """同名两个簇合并进同一人名文件夹；文件名撞名由 dup 协商兜底。"""
+    clusters = [
+        _view(0, "1曹敬文", [
+            ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/a/IMG.jpg"),
+        ]),
+        _view(3, "1曹敬文", [
+            ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/b/IMG.jpg"),
+        ]),
+    ]
+
+    plan = service.plan(Path("D:/out"), clusters)
+
+    assert {item.target.parent for item in plan.items} == {Path("D:/out/1曹敬文")}
+    assert [item.target.name for item in plan.items] == ["IMG.jpg", "IMG.dup-1.jpg"]
 
 
 def test_plan_skips_photos_without_snapshot(service):

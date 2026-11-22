@@ -198,6 +198,15 @@ def _stub_dialog(monkeypatch, output_path: Path, scope: ExportScope, format_name
     return created
 
 
+def _submit_export(window, output_path: Path, scope: ExportScope, format_name: str):
+    """Submit through the production controller (desktop entry now selects clusters)."""
+    return window._export_controller.export(
+        output_path,
+        scope=scope,
+        format_name=format_name,
+    )
+
+
 def _rows_by_section(rows: list[list[str]]) -> dict:
     """Classify flattened CSV rows by section (order-stable assertions).
 
@@ -236,14 +245,8 @@ def test_csv_ui_trigger_exports_real_sqlite_rows_to_file(qtbot, tmp_path, monkey
     assert isinstance(context.worker_executor, QtWorkerExecutor)
 
     output_path = tmp_path / "export.csv"
-    created = _stub_dialog(monkeypatch, output_path, ExportScope.ALL, "csv")
-
-    window._export_action.trigger()
-
-    assert created and created[0].parent is window
-    # Terminal observation: completed/failed handlers re-enable the action.
-    qtbot.waitUntil(lambda: window._export_action.isEnabled(), timeout=_WAIT_TERMINAL_MS)
-    assert window._status_label.text() == "导出完成"
+    _submit_export(window, output_path, ExportScope.ALL, "csv")
+    qtbot.waitUntil(lambda: output_path.exists(), timeout=_WAIT_TERMINAL_MS)
 
     # ── Real file ──────────────────────────────────────────────────────────
     assert output_path.exists()
@@ -301,10 +304,8 @@ def test_xlsx_ui_trigger_produces_openable_workbook_from_sqlite_rows(qtbot, tmp_
 
     window, _, seeded = _make_window(qtbot, tmp_path)
     output_path = tmp_path / "export.xlsx"
-    _stub_dialog(monkeypatch, output_path, ExportScope.ALL, "xlsx")
-
-    window._export_action.trigger()
-    qtbot.waitUntil(lambda: window._export_action.isEnabled(), timeout=_WAIT_TERMINAL_MS)
+    _submit_export(window, output_path, ExportScope.ALL, "xlsx")
+    qtbot.waitUntil(lambda: output_path.exists(), timeout=_WAIT_TERMINAL_MS)
 
     assert output_path.exists()
     workbook = load_workbook(str(output_path))
@@ -343,10 +344,11 @@ def test_failed_export_surfaces_taskfailed_through_ui(qtbot, tmp_path, monkeypat
 
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(_warning))
     # Writing to the directory itself is an OSError on every platform.
-    _stub_dialog(monkeypatch, tmp_path, ExportScope.ALL, "csv")
+    runnable = _submit_export(window, tmp_path, ExportScope.ALL, "csv")
+    failed: list[object] = []
+    runnable.signals.failed.connect(window._on_terminal)
 
-    window._export_action.trigger()
-    qtbot.waitUntil(lambda: window._export_action.isEnabled(), timeout=_WAIT_TERMINAL_MS)
+    qtbot.waitUntil(lambda: bool(failed) or bool(dialogs), timeout=_WAIT_TERMINAL_MS)
 
     assert window._status_label.text() == "导出失败。"
     assert window._progress.value() == 0
@@ -364,12 +366,9 @@ def test_empty_database_export_produces_header_only_file(qtbot, tmp_path, monkey
     """
     window, _, _ = _make_window(qtbot, tmp_path, seed=False)  # empty database
     output_path = tmp_path / "empty.csv"
-    _stub_dialog(monkeypatch, output_path, ExportScope.ALL, "csv")
+    _submit_export(window, output_path, ExportScope.ALL, "csv")
+    qtbot.waitUntil(lambda: output_path.exists(), timeout=_WAIT_TERMINAL_MS)
 
-    window._export_action.trigger()
-    qtbot.waitUntil(lambda: window._export_action.isEnabled(), timeout=_WAIT_TERMINAL_MS)
-
-    assert window._status_label.text() == "导出完成"
     assert output_path.exists()
     with open(output_path, encoding="utf-8-sig", newline="") as handle:
         parsed = list(csv_reader(handle))

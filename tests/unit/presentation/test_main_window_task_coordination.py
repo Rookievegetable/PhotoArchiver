@@ -156,8 +156,21 @@ def prepare(window, monkeypatch, tmp_path, name, runnable):
         )
         controller, method, entry = window._data_center_controller, "export", "data_export"
     else:
-        monkeypatch.setattr(module, "ExportDialog", lambda *a, **k: dialog)
-        controller, method, entry = window._export_controller, "export", "export"
+        # Owner 2026-11-22：数据工具「导出数据」也走簇导出管线；对话框替身
+        # 携带一个可导出簇，提交仍经 DataCenterController.export。
+        monkeypatch.setattr(
+            module, "ClusterExportDialog",
+            lambda *a, **k: SimpleNamespace(
+                exec=lambda: 1, destination=tmp_path / "out",
+                clusters=[ApprovedClusterView(
+                    cluster_id=uuid4(), ordinal=0, person_id=uuid4(),
+                    person_name="测试", photos=(
+                        ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/a.jpg"),
+                    ),
+                )],
+            ),
+        )
+        controller, method, entry = window._data_center_controller, "export", "export"
     submit = Mock(return_value=runnable)
     monkeypatch.setattr(controller, method, submit)
     return getattr(window, f"_on_{entry}_clicked"), submit

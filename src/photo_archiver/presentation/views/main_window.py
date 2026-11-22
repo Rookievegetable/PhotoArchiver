@@ -53,7 +53,7 @@ from loguru import logger
 
 if TYPE_CHECKING:
     from photo_archiver.app.context import ApplicationContext
-from photo_archiver.application.dtos.export import ExportScope
+from photo_archiver.application.dtos.export import ExportScope  # noqa: F401  (导出控制器装配契约)
 from photo_archiver.application.dtos.plugin_action_result import ActionResult
 from photo_archiver.application.services.cluster_folder_export_service import (
     FolderExportResult,
@@ -121,7 +121,7 @@ from photo_archiver.presentation.ui_text import (
     STATUS_ARCHIVING,
     STATUS_CANCELLING,
     STATUS_CANCEL_FAILED,
-    STATUS_EXPORTING,
+    STATUS_EXPORTING,  # noqa: F401  (保留通用导出状态文案给 CLI/旧链)
     STATUS_IMPORT_CONFIRMED,
     STATUS_IMPORT_CONFIRM_ERRORS,
     STATUS_IMPORT_CONFIRM_WORKER,
@@ -153,7 +153,7 @@ from photo_archiver.application.commands import (
     ParseImportDraftCommand,
     StartSuggestPairingsCommand,
 )
-from photo_archiver.presentation.views.export_dialog import ExportDialog
+from photo_archiver.presentation.views.cluster_export_dialog import ClusterExportDialog
 from photo_archiver.presentation.views.filter_bar import FilterBar
 from photo_archiver.presentation.views.import_preview_dialog import (
     CONFIRM_SYNC_LIMIT,
@@ -2211,61 +2211,46 @@ class MainWindow(QMainWindow):
     # Phase 5 Commit 1: Export UI wiring
     # ------------------------------------------------------------------
 
-    @_exclusive(task_label("export"))
+    @_exclusive(task_label("export_clusters"))
     def _on_export_clicked(self) -> None:
-        """Open the modal ExportDialog; on accept, dispatch the export task.
+        """Export one approved clustering generation through the cluster pipeline.
 
-        Mirrors the archive flow: the dialog collects scope / format / output
-        path, then the runnable is submitted through the worker-backed
-        ExportController (two-phase progress off the UI thread). The action is
-        disabled while a run is in flight and re-enabled by every terminal
-        signal (completed / failed / cancelled). ADR-036 D7: exports are
-        cancellable cooperatively at task boundaries (LIMIT-002 granularity) —
-        the Cancel toolbar action is enabled for the run and the cancelled
-        terminal resets the UI and re-enables the export action.
+        Owner 2026-11-22：数据工具「导出数据」改为聚类数据出口——弹窗选择
+        聚类代际与目标文件夹，接受后只提交人工终审通过簇的照片复制任务；
+        与数据处理中心导出共用同一 DataCenterController/Worker 管线。
         """
-        wall_photo_ids = tuple(self._photos_by_id)
-        has_wall_filter = (
-            bool(getattr(self, "_current_criteria_list", ()))
-            or self._library_run_filter_id is not None
-        )
-        criteria_summary = self._filter_bar.summary_text
-        if self._library_run_filter_id is not None:
-            criteria_summary = (
-                f"{criteria_summary} · {text.LIBRARY_RUN_FILTER_LABEL}"
-                f"{self._library_run_combo.currentText()}"
+        try:
+            runs = self._data_center_controller.list_runs()
+        except Exception as exc:  # noqa: BLE001 - UI read boundary with feedback
+            logger.exception("Cluster export generation list failed")
+            QMessageBox.warning(
+                self,
+                text.CLUSTER_EXPORT_DIALOG_TITLE,
+                text.CLUSTER_EXPORT_LOAD_FAILED.format(detail=exc),
             )
-        dialog = ExportDialog(
-            parent=self,
-            active_criteria=self._current_criteria,
-            filtered_count=self._filter_bar.result_count if has_wall_filter else None,
-            criteria_summary=criteria_summary,
-            filtered_photo_ids=wall_photo_ids if has_wall_filter else None,
+            return
+        dialog = ClusterExportDialog(
+            runs=runs,
+            load_clusters=self._data_center_controller.list_approved_clusters,
             default_output_root=self._settings_controller.load().default_export_path,
+            parent=self,
         )
         if not dialog.exec():
             return
-        output_path = dialog.output_path
-        if output_path is None:
-            # Defensive: _on_accept validates a non-empty path before
-            # accepting, so this branch is unreachable in practice.
+        destination = dialog.destination
+        clusters = dialog.clusters
+        if destination is None or not any(
+            cluster.photo_count > 0 for cluster in clusters
+        ):
             return
         self._progress.setValue(0)
-        self._status_label.setText(STATUS_EXPORTING)
-        scope = dialog.scope
-        # Desktop FILTERED exports use the immutable wall snapshot captured
-        # before the modal opened. This preserves multi-status unions and the
-        # recognition-run intersection instead of re-querying a lossy criteria.
-        photo_ids = (
-            wall_photo_ids
-            if scope is ExportScope.FILTERED and has_wall_filter
-            else None
+        self._status_label.setText(STATUS_TASK_PREPARING.format(
+            label=task_label("export_clusters"),
+        ))
+        runnable = self._data_center_controller.export(destination, clusters)
+        if runnable is None:
+            return
+        self._connect_task_signals(
+            runnable, self._data_center_controller.connect_signals,
         )
-        runnable = self._export_controller.export(
-            output_path,
-            scope=scope,
-            format_name=dialog.format_name,
-            photo_ids=photo_ids,
-        )
-        self._connect_task_signals(runnable, self._export_controller.connect_signals)
 

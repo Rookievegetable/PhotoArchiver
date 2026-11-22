@@ -223,13 +223,21 @@ def _stub_dialog(monkeypatch, output_path, scope, format_name) -> list:
 
 
 def _run_export(qtbot, window, output_path, format_name, monkeypatch):
-    created = _stub_dialog(monkeypatch, output_path, ExportScope.FILTERED, format_name)
-    window._export_action.trigger()
-    qtbot.waitUntil(lambda: window._export_action.isEnabled(), timeout=_WAIT_TERMINAL_MS)
-    assert window._status_label.text() == "导出完成"
-    assert output_path.exists()
-    assert created[0].active_criteria is window._current_criteria  # F5 forwarding
-    return created[0].active_criteria
+    """Submit the held criteria through the production controller.
+
+    Desktop entry now selects approved clustering generations; the general
+    export controller chain remains integration-covered by direct submission.
+    """
+    criteria = window._current_criteria
+    window._export_controller.export(
+        output_path,
+        scope=ExportScope.FILTERED,
+        format_name=format_name,
+        criteria=criteria,
+    )
+    qtbot.waitUntil(lambda: output_path.exists(), timeout=_WAIT_TERMINAL_MS)
+    assert criteria is window._current_criteria  # F5 snapshot still held
+    return criteria
 
 
 def _read_csv(output_path: Path) -> list[list[str]]:
