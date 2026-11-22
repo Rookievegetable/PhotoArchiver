@@ -33,17 +33,21 @@ import pytest
 pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QSize, Qt, qInstallMessageHandler
+from PySide6.QtCore import QPoint, QSize, Qt, qInstallMessageHandler
 from PySide6.QtGui import QColor, QImage, QPalette
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QPushButton,
     QRadioButton,
+    QStyle,
+    QStyleOptionSpinBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -79,6 +83,7 @@ from photo_archiver.presentation.visual_style import (
     THEME_LIGHT,
     apply_visual_system,
     assign_role,
+    arrow_image_url,
     build_stylesheet,
     button_role,
     check_image_url,
@@ -1121,6 +1126,96 @@ def test_button_pressed_and_secondary_disabled_declared() -> None:
         r'QPushButton\[styleRole="danger"\]:pressed \{[^}]*\}', qss,
     )
     assert pressed is not None and token("pa-danger-border") in pressed.group(0)
+
+
+@pytest.mark.parametrize("theme", [THEME_LIGHT, THEME_DARK])
+def test_spin_button_rules_declared(theme: str) -> None:
+    """数值框上下按钮有独立边界、hover/pressed/disabled 与主题化箭头。"""
+    qss = build_stylesheet(theme)
+    for selector in (
+        "QSpinBox::up-button, QDoubleSpinBox::up-button, QDateTimeEdit::up-button {",
+        "QSpinBox::down-button, QDoubleSpinBox::down-button, QDateTimeEdit::down-button {",
+        "QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QDateTimeEdit::up-button:hover,",
+        "QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed, QDateTimeEdit::down-button:pressed {",
+        "QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QDateTimeEdit::up-arrow {",
+        "QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QDateTimeEdit::down-arrow {",
+    ):
+        assert selector in qss
+    for placeholder in (
+        "${pa-arrow-up-image}", "${pa-arrow-up-active-image}",
+        "${pa-arrow-down-image}", "${pa-arrow-down-active-image}",
+    ):
+        assert placeholder not in qss
+
+
+def test_arrow_image_urls_render_theme_chevrons() -> None:
+    """上下箭头位图按主题渲染，不能悄悄退化为空占位。"""
+    for direction in ("up", "down"):
+        for theme in (THEME_LIGHT, THEME_DARK):
+            url = arrow_image_url(direction, theme)
+            active_url = arrow_image_url(direction, theme, active=True)
+            assert url and not url.startswith(":/")
+            assert active_url and not active_url.startswith(":/")
+            image = QImage(url)
+            assert not image.isNull()
+            assert (image.width(), image.height()) == (16, 16)
+            assert any(
+                image.pixelColor(x, y).alpha() >= 128
+                for y in range(image.height())
+                for x in range(image.width())
+            )
+
+
+def test_spin_button_hit_area_and_boundary(qapp, qtbot) -> None:
+    """右侧按钮有清晰边界：按钮区独立、互不重叠，且不会误触文本区。"""
+    qapp.setStyleSheet(build_stylesheet(THEME_LIGHT))
+    spin = QDoubleSpinBox()
+    spin.setRange(0.0, 1.0)
+    spin.setSingleStep(0.05)
+    spin.setValue(0.35)
+    spin.resize(180, 30)
+    spin.show()
+    qtbot.addWidget(spin)
+    option = QStyleOptionSpinBox()
+    option.initFrom(spin)
+    style = spin.style()
+
+    up = style.subControlRect(
+        QStyle.ComplexControl.CC_SpinBox, option,
+        QStyle.SubControl.SC_SpinBoxUp, spin,
+    )
+    down = style.subControlRect(
+        QStyle.ComplexControl.CC_SpinBox, option,
+        QStyle.SubControl.SC_SpinBoxDown, spin,
+    )
+    edit = style.subControlRect(
+        QStyle.ComplexControl.CC_SpinBox, option,
+        QStyle.SubControl.SC_SpinBoxEditField, spin,
+    )
+    assert up.width() >= 18 and up.height() >= 10
+    assert down.width() >= 18 and down.height() >= 10
+    assert up.bottom() < down.top()
+    assert edit.right() < up.left()
+
+    QTest.mouseClick(
+        spin, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        QPoint(up.center().x(), up.center().y()),
+    )
+    assert spin.value() == pytest.approx(0.40)
+
+    QTest.mouseClick(
+        spin, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        QPoint(down.center().x(), down.center().y()),
+    )
+    assert spin.value() == pytest.approx(0.35)
+
+    outside = QPoint(up.left() - 1, up.center().y())
+    QTest.mouseClick(
+        spin, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        outside,
+    )
+    assert spin.value() == pytest.approx(0.35)
+    qapp.setStyleSheet("")
 
 
 def test_tab_and_checkable_toolbutton_states_use_theme_colors() -> None:

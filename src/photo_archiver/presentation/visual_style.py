@@ -772,6 +772,73 @@ QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QDateTimeEdit:di
     color: palette(ButtonText);
     border: 1px solid palette(Mid);
 }
+/* ── 数值框上下按钮：右侧固定按钮带＋两枚独立可见按钮，避免点击边缘误触文本区。 ── */
+QSpinBox, QDoubleSpinBox, QDateTimeEdit {
+    padding-right: 30px;
+}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QDateTimeEdit::up-button {
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    top: 2px;
+    right: 2px;
+    width: 18px;
+    height: 10px;
+    background-color: ${pa-bg-surface};
+    border: 1px solid ${pa-border};
+    border-radius: ${pa-radius-sm};
+    padding: 0px;
+    margin: 0px;
+}
+QSpinBox::down-button, QDoubleSpinBox::down-button, QDateTimeEdit::down-button {
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    bottom: 2px;
+    right: 2px;
+    width: 18px;
+    height: 10px;
+    background-color: ${pa-bg-surface};
+    border: 1px solid ${pa-border};
+    border-radius: ${pa-radius-sm};
+    padding: 0px;
+    margin: 0px;
+}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QDateTimeEdit::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover, QDateTimeEdit::down-button:hover {
+    background-color: ${pa-accent-soft};
+    border: 1px solid ${pa-accent};
+}
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed, QDateTimeEdit::up-button:pressed,
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed, QDateTimeEdit::down-button:pressed {
+    background-color: ${pa-accent};
+    border: 1px solid ${pa-accent-hover};
+}
+QSpinBox::up-button:disabled, QDoubleSpinBox::up-button:disabled, QDateTimeEdit::up-button:disabled,
+QSpinBox::down-button:disabled, QDoubleSpinBox::down-button:disabled, QDateTimeEdit::down-button:disabled {
+    background-color: palette(Button);
+    border: 1px solid palette(Mid);
+}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QDateTimeEdit::up-arrow {
+    image: url(${pa-arrow-up-image});
+    width: 8px;
+    height: 8px;
+}
+QSpinBox::up-arrow:hover, QDoubleSpinBox::up-arrow:hover, QDateTimeEdit::up-arrow:hover,
+QSpinBox::up-arrow:pressed, QDoubleSpinBox::up-arrow:pressed, QDateTimeEdit::up-arrow:pressed {
+    image: url(${pa-arrow-up-active-image});
+}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QDateTimeEdit::down-arrow {
+    image: url(${pa-arrow-down-image});
+    width: 8px;
+    height: 8px;
+}
+QSpinBox::down-arrow:hover, QDoubleSpinBox::down-arrow:hover, QDateTimeEdit::down-arrow:hover,
+QSpinBox::down-arrow:pressed, QDoubleSpinBox::down-arrow:pressed, QDateTimeEdit::down-arrow:pressed {
+    image: url(${pa-arrow-down-active-image});
+}
+QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled, QDateTimeEdit::up-arrow:disabled,
+QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled, QDateTimeEdit::down-arrow:disabled {
+    image: none;
+}
 /* ── 复选/单选 indicator（阶段 1）：品牌 accent（杜绝系统紫——Owner 机器
    系统 accent 为紫色，取证在案），unchecked/checked/disabled 三态显式。
    checked 必须有可识别标记：checkbox＝白色对勾位图（运行期由
@@ -929,12 +996,18 @@ _CHECK_IMAGE_PLACEHOLDER = "${pa-check-image}"
 _CHECK_IMAGE_FILENAME = "check_white.png"
 _DASH_IMAGE_PLACEHOLDER = "${pa-dash-image}"
 _DASH_IMAGE_FILENAME = "dash_white.png"
+_ARROW_UP_PLACEHOLDER = "${pa-arrow-up-image}"
+_ARROW_UP_ACTIVE_PLACEHOLDER = "${pa-arrow-up-active-image}"
+_ARROW_DOWN_PLACEHOLDER = "${pa-arrow-down-image}"
+_ARROW_DOWN_ACTIVE_PLACEHOLDER = "${pa-arrow-down-active-image}"
+_ARROW_IMAGE_SIZE = 16
 # 优雅降级：Qt 内置对勾位图（绿色系）——仍为可识别勾，绝不退化为无标记色块。
 _QT_BUILTIN_CHECK_URL = (
     ":/qt-project.org/styles/commonstyle/images/standardbutton-apply-16.png"
 )
 _check_image_url_cache: str | None = None
 _dash_image_url_cache: str | None = None
+_arrow_image_url_cache: dict[tuple[str, str, str], str] = {}
 _check_image_temp_dir: QTemporaryDir | None = None
 
 
@@ -973,6 +1046,71 @@ def _render_dash_image(target: Path) -> bool:
     painter.drawLine(QPointF(6, 16), QPointF(26, 16))
     painter.end()
     return image.save(str(target))
+
+
+def _render_arrow_image(target: Path, direction: str, color: QColor) -> bool:
+    """Render a theme-colored spin-box chevron (16px, transparent background)."""
+    image = QImage(_ARROW_IMAGE_SIZE, _ARROW_IMAGE_SIZE, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(color, 2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    path = QPainterPath()
+    if direction == "up":
+        path.moveTo(QPointF(4.5, 10.0))
+        path.lineTo(QPointF(8.0, 6.0))
+        path.lineTo(QPointF(11.5, 10.0))
+    elif direction == "down":
+        path.moveTo(QPointF(4.5, 6.0))
+        path.lineTo(QPointF(8.0, 10.0))
+        path.lineTo(QPointF(11.5, 6.0))
+    else:
+        raise ValueError(f"unknown arrow direction {direction!r}")
+    painter.drawPath(path)
+    painter.end()
+    return image.save(str(target))
+
+
+def arrow_image_url(direction: str, theme: str, *, active: bool = False) -> str:
+    """Return the QSS ``url()`` for one theme-colored spin-box arrow.
+
+    Bitmaps are process-owned and written beside the checkbox glyphs; no
+    repository resource or packaging change is required.
+    """
+    global _check_image_temp_dir
+    if direction not in ("up", "down"):
+        raise ValueError(f"unknown arrow direction {direction!r}")
+    if theme not in _TOKENS:
+        raise ValueError(f"unknown theme {theme!r}")
+    state = "active" if active else "normal"
+    cache_key = (direction, theme, state)
+    cached = _arrow_image_url_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    if _check_image_temp_dir is None:
+        _check_image_temp_dir = QTemporaryDir()
+    url: str | None = None
+    if _check_image_temp_dir.isValid():
+        color = QColor(token("pa-accent-fg", theme) if active else token(
+            "pa-text-secondary", theme,
+        ))
+        filename = f"arrow_{direction}_{theme}_{state}.png"
+        target = Path(_check_image_temp_dir.path()) / filename
+        try:
+            if _render_arrow_image(target, direction, color):
+                url = target.as_posix()
+        except OSError:
+            pass
+    if url is not None:
+        _arrow_image_url_cache[cache_key] = url
+    else:
+        # There is no useful generic built-in chevron; hide the glyph rather
+        # than mixing a foreign color into the theme.
+        url = ""
+    return url
 
 
 def check_image_url() -> str:
@@ -1028,6 +1166,10 @@ def build_stylesheet(theme: str = THEME_LIGHT) -> str:
             qss = qss.replace("${" + name + "}", value)
     qss = qss.replace(_CHECK_IMAGE_PLACEHOLDER, check_image_url())
     qss = qss.replace(_DASH_IMAGE_PLACEHOLDER, dash_image_url())
+    qss = qss.replace(_ARROW_UP_PLACEHOLDER, arrow_image_url("up", theme))
+    qss = qss.replace(_ARROW_UP_ACTIVE_PLACEHOLDER, arrow_image_url("up", theme, active=True))
+    qss = qss.replace(_ARROW_DOWN_PLACEHOLDER, arrow_image_url("down", theme))
+    qss = qss.replace(_ARROW_DOWN_ACTIVE_PLACEHOLDER, arrow_image_url("down", theme, active=True))
     if "${" in qss:
         leftover = qss[qss.index("${"):qss.index("${") + 40]
         raise AssertionError(f"unresolved QSS token placeholder near {leftover!r}")
