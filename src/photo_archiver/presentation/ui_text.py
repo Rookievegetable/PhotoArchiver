@@ -353,7 +353,8 @@ PHOTO_DETAIL_HD_FAILED = "高清预览加载失败，已保留缩略图"
 # Owner 裁决：审核队列整体移除（批量确认已覆盖），本页承载已终审簇的
 # 树形文件夹展示与按簇导出（照片复制不移动、重名跳过、所见即所得）。
 DATA_CENTER_TITLE = "数据处理中心"
-DATA_CENTER_SUBTITLE = "{cluster_count} 个已终审簇 · {photo_count} 张照片就绪"
+# Owner 2026-11-22（迁移主线·阶段 3）：浏览口径升级为当前代际全部簇。
+DATA_CENTER_SUBTITLE = "共 {cluster_count} 个簇 · {photo_count} 张照片"
 DATA_CENTER_RUN_LABEL = "聚类代际"
 DATA_CENTER_RUN_NONE = "（暂无聚类代际）"
 DATA_CENTER_REFRESH_BUTTON = "刷新"
@@ -376,6 +377,13 @@ DATA_CENTER_CLUSTER_NAME_UNNAMED = "簇{ordinal:02d}"
 DATA_CENTER_CLUSTER_PHOTOS = "{count} 张照片"
 DATA_CENTER_BACK_BUTTON = "‹ 返回分组"
 DATA_CENTER_CLUSTER_EMPTY = "该簇没有可展示的照片。"
+# 分组卡状态标注（Owner 2026-11-22 阶段 3：全部簇可见 + 指派状态）。
+DATA_CENTER_CARD_STATUS_CONFIRMED = "已确认"
+DATA_CENTER_CARD_STATUS_AUTO_CONFIRMED = "自动确认（待终审）"
+DATA_CENTER_CARD_STATUS_SUGGESTED = "已建议"
+DATA_CENTER_CARD_STATUS_IGNORED = "已忽略"
+DATA_CENTER_CARD_STATUS_UNKNOWN = "标记陌生人"
+DATA_CENTER_CARD_STATUS_UNMATCHED = "未匹配"
 # 簇导出职责并入数据工具（阶段 2）：摘要弹窗仍由窗口在导出终态呈现。
 DATA_CENTER_EXPORT_SUMMARY_TITLE = "簇导出结果"
 DATA_CENTER_EXPORT_SUMMARY = "簇导出完成：成功 {exported} 张，跳过 {skipped} 张，失败 {failed} 张。"

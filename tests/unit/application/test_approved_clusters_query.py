@@ -262,3 +262,102 @@ def test_list_all_runs_is_newest_first():
     runs = harness.service.list_all_runs()
 
     assert [r.id for r in runs] == [newer_cluster_run.id, older_cluster_run.id]
+
+
+# ---- Owner 2026-11-22（聚类与终审迁移主线·阶段 3）：全部簇卡片视图 ----
+
+def test_cluster_cards_lists_all_clusters_with_status_labels():
+    """全部簇入列（终审前簇同样可见），assignment_status 取最新决策行。"""
+    harness = _Harness()
+    run, cluster_run = harness.seed_generation()
+    obs_a = harness.seed_photo(run.id, "photos/a.jpg")
+    obs_b = harness.seed_photo(run.id, "photos/b.jpg")
+    obs_c = harness.seed_photo(run.id, "photos/c.jpg")
+    confirmed = harness.seed_cluster(cluster_run, run.id, 0, [obs_a])
+    suggested = harness.seed_cluster(cluster_run, run.id, 1, [obs_b])
+    auto = harness.seed_cluster(cluster_run, run.id, 2, [obs_c])
+    harness.seed_cluster(cluster_run, run.id, 3, [obs_a, obs_b])  # 跨照片成员，无决策行
+    person = uuid4()
+    harness.assignments.add_assignments([
+        harness.confirmed(confirmed.id, person),
+        ClusterPersonAssignment(
+            cluster_id=suggested.id, person_id=person, status="suggested",
+        ),
+        ClusterPersonAssignment(
+            cluster_id=auto.id, person_id=person,
+            status="auto_confirmed", source=ASSIGNMENT_SOURCE_ORDERED_AUTO_CONFIRM,
+        ),
+    ])
+
+    cards = harness.service.cluster_cards(cluster_run.id)
+
+    assert [card.ordinal for card in cards] == [0, 1, 2, 3]  # 全部簇（不只 confirmed）
+    by_ordinal = {card.ordinal: card for card in cards}
+    assert by_ordinal[0].assignment_status == "confirmed"
+    assert by_ordinal[1].assignment_status == "suggested"
+    assert by_ordinal[2].assignment_status == "auto_confirmed"
+    assert by_ordinal[3].assignment_status is None  # 无决策行 → 未匹配
+    assert by_ordinal[3].photo_count == 2  # 簇内不同照片数（展示口径）
+    assert by_ordinal[0].cluster_status == "pending"
+
+
+def test_cluster_cards_latest_decision_wins_per_cluster():
+    """逐簇最新决策行扫描与 approved_clusters 同源（首见即最新）。"""
+    harness = _Harness()
+    run, cluster_run = harness.seed_generation()
+    obs = harness.seed_photo(run.id, "photos/a.jpg")
+    cluster = harness.seed_cluster(cluster_run, run.id, 0, [obs])
+    person = uuid4()
+    harness.assignments.add_assignments([
+        ClusterPersonAssignment(
+            cluster_id=cluster.id, person_id=person, status="suggested",
+        ),
+        harness.confirmed(cluster.id, person),  # 更晚的 confirmed 行
+    ])
+
+    cards = harness.service.cluster_cards(cluster_run.id)
+
+    assert cards[0].assignment_status == "confirmed"
+    assert cards[0].person_id == person
+
+
+def test_cluster_cards_without_assignment_port_all_unmatched():
+    """assignment 仓储缺位（最小上下文）→ 全部簇可见且状态为未匹配。"""
+    runs = _RunRepoWithPhotos()
+    observations = InMemoryFaceObservationRepository()
+    clusters = InMemoryFaceClusterRepository()
+    service = ClusterResultsService(runs, observations, clusters)
+    run = RecognitionRun(parameters={})
+    runs.add_run(run)
+    cluster_run = FaceClusterRun(recognition_run_id=run.id, algorithm_version="v1")
+    clusters.add_cluster_run(cluster_run)
+    cluster = FaceCluster(
+        cluster_run_id=cluster_run.id, run_id=run.id, ordinal=0,
+        member_count=0, sort_key="k0",
+    )
+    clusters.add_clusters([cluster])
+
+    cards = service.cluster_cards(cluster_run.id)
+
+    assert len(cards) == 1
+    assert cards[0].assignment_status is None
+    assert cards[0].cluster_status == "pending"
+
+
+def test_cluster_members_returns_single_cluster_detail():
+    """单簇成员视图：命中返回明细（成员已确定性排序）；未命中/无代际 → None。"""
+    harness = _Harness()
+    run, cluster_run = harness.seed_generation()
+    obs_a = harness.seed_photo(run.id, "photos/a.jpg")
+    obs_b = harness.seed_photo(run.id, "photos/b.jpg")
+    cluster = harness.seed_cluster(cluster_run, run.id, 0, [obs_a, obs_b])
+    other = harness.seed_cluster(cluster_run, run.id, 1, [obs_b])
+
+    detail = harness.service.cluster_members(cluster_run.id, cluster.id)
+    assert detail is not None
+    assert detail.cluster_id == cluster.id
+    assert detail.photo_count == 2  # a/b 两张照片
+    other_detail = harness.service.cluster_members(cluster_run.id, other.id)
+    assert other_detail is not None and other_detail.photo_count == 1
+    assert harness.service.cluster_members(cluster_run.id, uuid4()) is None
+    assert harness.service.cluster_members(uuid4(), cluster.id) is None

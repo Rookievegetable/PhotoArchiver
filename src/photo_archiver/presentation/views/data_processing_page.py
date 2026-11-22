@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 )
 
 from photo_archiver.application.dtos.cluster_results import (
-    ApprovedClusterView,
+    ClusterCardView,
 )
 from photo_archiver.domain import Photo
 from photo_archiver.presentation import visual_style
@@ -78,6 +78,12 @@ from photo_archiver.presentation.ui_text import (
     DATA_CENTER_RETRY_BUTTON,
     DATA_CENTER_ROSTER_ALL,
     DATA_CENTER_ROSTER_LABEL,
+    DATA_CENTER_CARD_STATUS_AUTO_CONFIRMED,
+    DATA_CENTER_CARD_STATUS_CONFIRMED,
+    DATA_CENTER_CARD_STATUS_IGNORED,
+    DATA_CENTER_CARD_STATUS_SUGGESTED,
+    DATA_CENTER_CARD_STATUS_UNMATCHED,
+    DATA_CENTER_CARD_STATUS_UNKNOWN,
     DATA_CENTER_RUN_LABEL,
     DATA_CENTER_RUN_NONE,
     DATA_CENTER_SUBTITLE,
@@ -114,7 +120,7 @@ from photo_archiver.presentation.visual_style import (
     token,
 )
 
-# 组卡角色数据：值 = ApprovedClusterView 在 self._clusters 中的行号。
+# 组卡角色数据：值 = ClusterCardView 在 self._clusters 中的行号。
 _GROUP_ROW_ROLE = Qt.ItemDataRole.UserRole + 1
 
 # 分组卡片网格与照片墙的几何（照片墙与主窗口照片库同一单元格尺寸）。
@@ -157,8 +163,8 @@ class DataProcessingPage(QWidget):
         self._controller = controller
         self._photo_services = photo_list_controller
         self._delete_run_record = delete_run_record
-        self._clusters: list[ApprovedClusterView] = []
-        self._current_cluster: ApprovedClusterView | None = None
+        self._clusters: list[ClusterCardView] = []
+        self._current_cluster: ClusterCardView | None = None
         self._photos_by_id: dict[UUID, Photo] = {}
         self._busy = False
         self._last_deletion_message = ""
@@ -568,16 +574,21 @@ class DataProcessingPage(QWidget):
         )
 
     def _reload_clusters(self) -> None:
-        """Re-query the selected generation's approved clusters and rebuild."""
+        """Re-query the selected generation's all clusters and rebuild.
+
+        Owner 2026-11-22（迁移主线·阶段 3）：浏览口径升级为当前代际全部簇
+        （终审前的簇同样可见，携带状态标注）——终审通过簇的导出口径仍由
+        ``list_approved_clusters`` 承载（数据工具导出弹窗）。
+        """
         run_id = self._run_combo.currentData()
         if run_id is None:
             self._clusters = []
         else:
-            self._clusters = self._controller.list_approved_clusters(run_id)
+            self._clusters = self._controller.list_cluster_cards(run_id)
         self._rebuild_group_cards()
 
     def _rebuild_group_cards(self) -> None:
-        """Render one folder card per approved cluster（不展示照片）."""
+        """Render one folder card per cluster（全部簇+状态，不展示照片）."""
         self._group_list.clear()
         has_content = bool(self._clusters)
         total_photos = sum(cluster.photo_count for cluster in self._clusters)
@@ -596,27 +607,51 @@ class DataProcessingPage(QWidget):
         self._views.setCurrentIndex(2 if not has_content else 0)
 
     @staticmethod
-    def _cluster_card_text(cluster: ApprovedClusterView) -> str:
-        """Return the folder card text（簇NN\\n人名\\nN 张照片）."""
-        name = DATA_CENTER_CLUSTER_NAME.format(
-            ordinal=cluster.ordinal,
-            person=cluster.person_name if cluster.person_name else "",
-        ) if cluster.person_name else DATA_CENTER_CLUSTER_NAME_UNNAMED.format(
-            ordinal=cluster.ordinal,
-        )
+    def _card_status_text(cluster: ClusterCardView) -> str:
+        """Return the card's status label（簇状态优先于指派状态）.
+
+        簇被人工标记（ignored/unknown）时以簇状态为准；否则按最新决策行
+        状态标注——机器结论（suggested/auto_confirmed）仅为展示标注，不
+        改变终审确认门（``PROJECTION_SUPPORT_STATUSES``）。
+        """
+        if cluster.cluster_status == "ignored":
+            return DATA_CENTER_CARD_STATUS_IGNORED
+        if cluster.cluster_status == "unknown":
+            return DATA_CENTER_CARD_STATUS_UNKNOWN
+        status = cluster.assignment_status
+        if status == "confirmed":
+            return DATA_CENTER_CARD_STATUS_CONFIRMED
+        if status == "auto_confirmed":
+            return DATA_CENTER_CARD_STATUS_AUTO_CONFIRMED
+        if status == "suggested":
+            return DATA_CENTER_CARD_STATUS_SUGGESTED
+        return DATA_CENTER_CARD_STATUS_UNMATCHED
+
+    @classmethod
+    def _cluster_name_text(cls, cluster: ClusterCardView) -> str:
+        """Return「簇NN 人名」or「簇NN」(person deleted/未指派回落簇号)."""
+        if cluster.person_name:
+            return DATA_CENTER_CLUSTER_NAME.format(
+                ordinal=cluster.ordinal,
+                person=cluster.person_name,
+            )
+        return DATA_CENTER_CLUSTER_NAME_UNNAMED.format(ordinal=cluster.ordinal)
+
+    @classmethod
+    def _cluster_card_text(cls, cluster: ClusterCardView) -> str:
+        """Return the folder card text（簇NN 人名 · 状态\\nN 张照片）."""
+        name = f"{cls._cluster_name_text(cluster)} · {cls._card_status_text(cluster)}"
         return f"{name}\n{DATA_CENTER_CLUSTER_PHOTOS.format(count=cluster.photo_count)}"
 
-    @staticmethod
+    @classmethod
     def _cluster_title_text(
-        cluster: ApprovedClusterView,
+        cls,
+        cluster: ClusterCardView,
         resolved_count: int | None = None,
     ) -> str:
         """Return the photos-view header using the resolved wall count."""
-        name = DATA_CENTER_CLUSTER_NAME.format(
-            ordinal=cluster.ordinal,
-            person=cluster.person_name if cluster.person_name else "",
-        ) if cluster.person_name else DATA_CENTER_CLUSTER_NAME_UNNAMED.format(
-            ordinal=cluster.ordinal,
+        name = (
+            f"{cls._cluster_name_text(cluster)} · {cls._card_status_text(cluster)}"
         )
         count = cluster.photo_count if resolved_count is None else resolved_count
         return f"{name} · {DATA_CENTER_CLUSTER_PHOTOS.format(count=count)}"
@@ -633,13 +668,26 @@ class DataProcessingPage(QWidget):
             self._on_group_clicked(item)
 
     def _on_group_clicked(self, item: QListWidgetItem) -> None:
-        """Open the clicked cluster's thumbnail wall."""
+        """Open the clicked cluster's thumbnail wall（成员明细数据源）."""
         row = item.data(_GROUP_ROW_ROLE)
         if not isinstance(row, int) or not (0 <= row < len(self._clusters)):
             return
         cluster = self._clusters[row]
+        run_id = self._run_combo.currentData()
+        if run_id is None:
+            return
         self._current_cluster = cluster
-        photo_ids = [approved.photo_id for approved in cluster.photos]
+        try:
+            detail = self._controller.cluster_members(run_id, cluster.cluster_id)
+        except Exception as error:  # noqa: BLE001 - UI read boundary with retry
+            self._show_error(error)
+            return
+        members = detail.members if detail is not None else ()
+        # 首见去重（成员明细已按路径+脸序确定性排序——照片次序稳定）。
+        photo_ids: list[UUID] = []
+        for member in members:
+            if member.photo_id is not None and member.photo_id not in photo_ids:
+                photo_ids.append(member.photo_id)
         try:
             photos = [
                 photo

@@ -100,3 +100,25 @@ class ApprovedClusterView:
     def photo_count(self) -> int:
         """Return the number of distinct member photos ready for export."""
         return len(self.photos)
+
+
+@dataclass(frozen=True, slots=True)
+class ClusterCardView:
+    """数据处理中心分组卡：全部簇 + 指派状态（Owner 2026-11-22 阶段 3）.
+
+    浏览口径（区别于 :class:`ApprovedClusterView` 的导出口径）：当前代际
+    **全部簇**可见，携带簇状态与最新决策行状态供卡片状态标注——终审前的
+    簇（suggested/auto_confirmed/未匹配）同样入列，机器结论仅作展示标注，
+    不改变 ``PROJECTION_SUPPORT_STATUSES`` 归档门。
+
+    ``photo_count`` = 簇内不同照片数（展示口径，不做导出路径过滤——缺失
+    快照的成员在墙面降级为占位，计数不虚高也不剔除）。
+    """
+
+    cluster_id: UUID
+    ordinal: int
+    cluster_status: str
+    assignment_status: str | None
+    person_id: UUID | None
+    photo_count: int
+    person_name: str | None = None

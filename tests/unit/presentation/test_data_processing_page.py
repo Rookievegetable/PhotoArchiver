@@ -3,7 +3,8 @@
 Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：聚类卡自人员页迁入本页——
 特征数据下拉 + 人员名单口径下拉 + 运行/查看结果/记录清理；簇导出职责并入
 数据工具（本页无导出按钮）。两级浏览语义不变（分组卡 → 组内缩略图墙 →
-高清详情）。
+高清详情）。阶段 3：浏览口径升级为当前代际**全部簇**+指派状态标注，墙面
+数据源改为簇成员明细。
 """
 
 from datetime import datetime
@@ -19,26 +20,40 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt
 
 from photo_archiver.application.dtos.cluster_results import (
-    ApprovedClusterPhoto,
-    ApprovedClusterView,
+    ClusterCardView,
+    ClusterDetailView,
+    ClusterMemberDetail,
 )
 from photo_archiver.domain import Photo, PhotoPath
 from photo_archiver.presentation import ui_text as text
 from photo_archiver.presentation.views.data_processing_page import DataProcessingPage
 
 
-def _cluster(ordinal, person, photo_count):
-    photos = tuple(
-        ApprovedClusterPhoto(
-            photo_id=uuid4(), path=f"D:/lib/IMG_{ordinal:02d}{i}.jpg",
-            captured_at=datetime(2026, 1, i + 1),
-        )
-        for i in range(photo_count)
-    )
-    return ApprovedClusterView(
+def _card(ordinal, person, photo_count, *, cluster_status="pending", assignment_status="confirmed"):
+    return ClusterCardView(
         cluster_id=uuid4(), ordinal=ordinal,
+        cluster_status=cluster_status, assignment_status=assignment_status,
         person_id=uuid4() if person else None,
-        person_name=person, photos=photos,
+        photo_count=photo_count, person_name=person,
+    )
+
+
+def _detail(card: ClusterCardView, photo_count: int) -> ClusterDetailView:
+    """成员明细替身：N 张照片（每张一脸），路径+脸序确定性排序。"""
+    members = tuple(
+        ClusterMemberDetail(
+            observation_id=uuid4(), cluster_id=card.cluster_id,
+            photo_id=photo_id, photo_path=f"D:/lib/IMG_{ordinal:02d}_{i}.jpg",
+            face_index=0, det_score=0.9, confidence=0.9,
+        )
+        for i, (ordinal, photo_id) in enumerate(
+            [(card.ordinal, uuid4()) for _ in range(photo_count)],
+        )
+    )
+    return ClusterDetailView(
+        cluster_id=card.cluster_id, ordinal=card.ordinal,
+        status=card.cluster_status, member_count=photo_count,
+        first_captured_at=None, members=members, photo_count=photo_count,
     )
 
 
@@ -53,7 +68,8 @@ def _entity(photo_id, name):
 def controller():
     double = Mock()
     double.list_runs.return_value = []
-    double.list_approved_clusters.return_value = []
+    double.list_cluster_cards.return_value = []
+    double.cluster_members.return_value = None
     double.list_recognition_runs.return_value = []
     double.list_roster_batches.return_value = []
     double.has_cluster_generations.return_value = False
@@ -102,8 +118,8 @@ def test_empty_generation_shows_in_page_guidance_without_jump(page, controller):
 def test_initial_view_shows_groups_only_without_any_photos(page, controller):
     """进入页面只展示分组卡（Owner 二轮裁决），墙面零照片。"""
     controller.list_runs.return_value = [Mock(id=uuid4())]
-    controller.list_approved_clusters.return_value = [
-        _cluster(3, "张三", 2), _cluster(5, None, 1),
+    controller.list_cluster_cards.return_value = [
+        _card(3, "张三", 2), _card(5, None, 1),
     ]
     page.refresh()
 
@@ -112,15 +128,51 @@ def test_initial_view_shows_groups_only_without_any_photos(page, controller):
     assert page._wall_model.rowCount() == 0
     card = page._group_list.item(0)
     assert "簇03" in card.text() and "张三" in card.text() and "2 张照片" in card.text()
+    assert text.DATA_CENTER_CARD_STATUS_CONFIRMED in card.text()
+
+
+def test_unapproved_clusters_are_visible_with_status_labels(page, controller):
+    """Owner 2026-11-22（阶段 3）：全部簇可见——终审前簇同样入列并携带
+    状态标注（机器结论仅展示，不改变终审确认门）。"""
+    controller.list_runs.return_value = [Mock(id=uuid4())]
+    controller.list_cluster_cards.return_value = [
+        _card(0, "甲", 1, assignment_status="confirmed"),
+        _card(1, "乙", 2, assignment_status="auto_confirmed"),
+        _card(2, "丙", 3, assignment_status="suggested"),
+        _card(3, None, 1, assignment_status=None),
+    ]
+    page.refresh()
+
+    texts = [page._group_list.item(i).text() for i in range(4)]
+    assert text.DATA_CENTER_CARD_STATUS_CONFIRMED in texts[0]
+    assert text.DATA_CENTER_CARD_STATUS_AUTO_CONFIRMED in texts[1]
+    assert text.DATA_CENTER_CARD_STATUS_SUGGESTED in texts[2]
+    assert text.DATA_CENTER_CARD_STATUS_UNMATCHED in texts[3]
+
+
+def test_ignored_and_unknown_cluster_status_take_precedence(page, controller):
+    """人工簇标记（ignored/unknown）优先于指派状态展示。"""
+    controller.list_runs.return_value = [Mock(id=uuid4())]
+    controller.list_cluster_cards.return_value = [
+        _card(0, "甲", 1, cluster_status="ignored", assignment_status="confirmed"),
+        _card(1, "乙", 1, cluster_status="unknown", assignment_status="suggested"),
+    ]
+    page.refresh()
+
+    texts = [page._group_list.item(i).text() for i in range(2)]
+    assert text.DATA_CENTER_CARD_STATUS_IGNORED in texts[0]
+    assert text.DATA_CENTER_CARD_STATUS_UNKNOWN in texts[1]
 
 
 def test_click_group_opens_thumbnail_wall(page, controller, photo_services):
     """点分组卡 → 组内缩略图墙：逐张取实体/角标/缩略图，标题带组名。"""
     run_id = uuid4()
     controller.list_runs.return_value = [Mock(id=run_id)]
-    cluster = _cluster(3, "张三", 2)
-    controller.list_approved_clusters.return_value = [cluster]
-    entities = [_entity(p.photo_id, f"IMG_{i}.jpg") for i, p in enumerate(cluster.photos)]
+    cluster = _card(3, "张三", 2)
+    controller.list_cluster_cards.return_value = [cluster]
+    detail = _detail(cluster, 2)
+    controller.cluster_members.return_value = detail
+    entities = [_entity(m.photo_id, f"IMG_{i}.jpg") for i, m in enumerate(detail.members)]
     controller.photo_for.side_effect = lambda photo_id: next(
         (e for e in entities if e.id == photo_id), None,
     )
@@ -136,13 +188,19 @@ def test_click_group_opens_thumbnail_wall(page, controller, photo_services):
     assert photo_services.status_badges.call_count == 1
     assert photo_services.load_thumbnail.call_count == 2
     assert controller.photos_for.call_count == 1  # 组内实体批量解析，不逐张查库
+    controller.cluster_members.assert_called_with(run_id, cluster.cluster_id)
 
 
 def test_group_double_activation_does_not_reload_after_click(page, controller, photo_services):
     controller.list_runs.return_value = [Mock(id=uuid4())]
-    cluster = _cluster(3, "张三", 1)
-    controller.list_approved_clusters.return_value = [cluster]
-    controller.photo_for.side_effect = lambda photo_id: _entity(photo_id, "one.jpg")
+    cluster = _card(3, "张三", 1)
+    controller.list_cluster_cards.return_value = [cluster]
+    detail = _detail(cluster, 1)
+    controller.cluster_members.return_value = detail
+    controller.photo_for.side_effect = lambda photo_id: next(
+        (_entity(m.photo_id, "one.jpg") for m in detail.members if m.photo_id == photo_id),
+        None,
+    )
     page.refresh()
     item = page._group_list.item(0)
 
@@ -156,7 +214,7 @@ def test_group_double_activation_does_not_reload_after_click(page, controller, p
 def test_click_group_with_unresolvable_photos_falls_back_to_empty(page, controller):
     """实体全部缺失（登记被删）→ 该簇空态，绝不空墙崩溃。"""
     controller.list_runs.return_value = [Mock(id=uuid4())]
-    controller.list_approved_clusters.return_value = [_cluster(0, "李四", 2)]
+    controller.list_cluster_cards.return_value = [_card(0, "李四", 2)]
     page.refresh()
 
     page._on_group_clicked(page._group_list.item(0))
@@ -167,7 +225,7 @@ def test_click_group_with_unresolvable_photos_falls_back_to_empty(page, controll
 
 def test_back_button_returns_to_groups(page, controller):
     controller.list_runs.return_value = [Mock(id=uuid4())]
-    controller.list_approved_clusters.return_value = [_cluster(0, "李四", 1)]
+    controller.list_cluster_cards.return_value = [_card(0, "李四", 1)]
     page.refresh()
     page._on_group_clicked(page._group_list.item(0))
     assert page._views.currentIndex() == 1
@@ -180,9 +238,11 @@ def test_back_button_returns_to_groups(page, controller):
 def test_photo_double_click_opens_detail_dialog(page, controller, monkeypatch):
     """点缩略图 → PhotoDetailDialog（badge/缩略图路径透传）。"""
     controller.list_runs.return_value = [Mock(id=uuid4())]
-    cluster = _cluster(0, "王五", 1)
-    controller.list_approved_clusters.return_value = [cluster]
-    entity = _entity(cluster.photos[0].photo_id, "IMG_00.jpg")
+    cluster = _card(0, "王五", 1)
+    controller.list_cluster_cards.return_value = [cluster]
+    detail = _detail(cluster, 1)
+    controller.cluster_members.return_value = detail
+    entity = _entity(detail.members[0].photo_id, "IMG_00.jpg")
     controller.photo_for.side_effect = lambda photo_id: entity
     page.refresh()
     page._on_group_clicked(page._group_list.item(0))
@@ -205,14 +265,14 @@ def test_photo_double_click_opens_detail_dialog(page, controller, monkeypatch):
 def test_run_combo_requery_defaults_to_newest(page, controller):
     newest, older = Mock(id=uuid4()), Mock(id=uuid4())
     controller.list_runs.return_value = [newest, older]  # newest first
-    controller.list_approved_clusters.return_value = [_cluster(0, "甲", 1)]
+    controller.list_cluster_cards.return_value = [_card(0, "甲", 1)]
     page.refresh()
 
     assert page._run_combo.count() == 2
     assert page._run_combo.currentData() == newest.id
-    controller.list_approved_clusters.assert_called_with(newest.id)
+    controller.list_cluster_cards.assert_called_with(newest.id)
     page._run_combo.setCurrentIndex(1)
-    controller.list_approved_clusters.assert_called_with(older.id)
+    controller.list_cluster_cards.assert_called_with(older.id)
 
 
 def test_refresh_reloads_generations_after_initial_empty_placeholder(page, controller):
@@ -221,7 +281,7 @@ def test_refresh_reloads_generations_after_initial_empty_placeholder(page, contr
     assert page._run_combo.currentData() is None
 
     controller.list_runs.return_value = [run]
-    controller.list_approved_clusters.return_value = [_cluster(1, "甲", 1)]
+    controller.list_cluster_cards.return_value = [_card(1, "甲", 1)]
     page.refresh()
 
     assert page._run_combo.count() == 1
@@ -233,14 +293,14 @@ def test_refresh_reloads_generations_after_initial_empty_placeholder(page, contr
 def test_refresh_preserves_existing_generation_selection(page, controller):
     newest, older = Mock(id=uuid4()), Mock(id=uuid4())
     controller.list_runs.return_value = [newest, older]
-    controller.list_approved_clusters.return_value = [_cluster(1, "甲", 1)]
+    controller.list_cluster_cards.return_value = [_card(1, "甲", 1)]
     page.refresh()
     page._run_combo.setCurrentIndex(1)
 
     page.refresh()
 
     assert page._run_combo.currentData() == older.id
-    controller.list_approved_clusters.assert_called_with(older.id)
+    controller.list_cluster_cards.assert_called_with(older.id)
 
 
 def test_read_failure_has_inline_retry_and_recovers(page, controller):
@@ -258,7 +318,7 @@ def test_read_failure_has_inline_retry_and_recovers(page, controller):
     run = Mock(id=uuid4())
     controller.list_runs.side_effect = None
     controller.list_runs.return_value = [run]
-    controller.list_approved_clusters.return_value = [_cluster(1, "甲", 1)]
+    controller.list_cluster_cards.return_value = [_card(1, "甲", 1)]
     page._error_state.action_button.click()
 
     assert page._views.currentIndex() == 0
@@ -267,9 +327,11 @@ def test_read_failure_has_inline_retry_and_recovers(page, controller):
 
 def test_group_title_counts_resolved_photos_when_entities_are_missing(page, controller):
     controller.list_runs.return_value = [Mock(id=uuid4())]
-    cluster = _cluster(2, "甲", 2)
-    controller.list_approved_clusters.return_value = [cluster]
-    entity = _entity(cluster.photos[0].photo_id, "only.jpg")
+    cluster = _card(2, "甲", 2)
+    controller.list_cluster_cards.return_value = [cluster]
+    detail = _detail(cluster, 2)
+    controller.cluster_members.return_value = detail
+    entity = _entity(detail.members[0].photo_id, "only.jpg")
     controller.photo_for.side_effect = lambda photo_id: (
         entity if photo_id == entity.id else None
     )

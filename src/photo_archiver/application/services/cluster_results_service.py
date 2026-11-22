@@ -13,6 +13,7 @@ from loguru import logger
 from photo_archiver.application.dtos.cluster_results import (
     ApprovedClusterPhoto,
     ApprovedClusterView,
+    ClusterCardView,
     ClusterDetailView,
     ClusterMemberDetail,
     ClusterRunResults,
@@ -163,6 +164,65 @@ class ClusterResultsService:
                 photos=tuple(photos.values()),
             ))
         return views
+
+    def cluster_cards(self, cluster_run_id: UUID) -> list[ClusterCardView]:
+        """全部簇只读卡片视图（数据处理中心聚类结果浏览·阶段 3 数据源）.
+
+        Owner 2026-11-22（聚类与终审迁移主线·阶段 3）：浏览口径从「仅人工
+        终审通过」扩展为**当前代际全部簇**——终审前的簇同样可见并携带状态
+        标注（簇状态 + 最新决策行状态），配合聚类与终审工作台语义。机器结
+        论（suggested/auto_confirmed）仅作展示标注，不改变归档支撑口径
+        （``PROJECTION_SUPPORT_STATUSES = {confirmed}`` 不动）。
+
+        复用 :meth:`results` 的拼装（簇内按 photo_id 去重计数，展示口径不
+        做导出路径过滤）；逐簇最新决策行扫描与 :meth:`approved_clusters`
+        同源（``list_by_cluster_run`` 最新在前，逐簇首见即最新）。
+        """
+        results = self.results(cluster_run_id)
+        if results is None:
+            return []
+        latest: dict[UUID, ClusterPersonAssignment] = {}
+        if self._assignment_repository is not None:
+            for decision in self._assignment_repository.list_by_cluster_run(
+                cluster_run_id,
+            ):
+                if decision.cluster_id not in latest:
+                    latest[decision.cluster_id] = decision
+        cards: list[ClusterCardView] = []
+        for cluster in results.clusters:
+            latest_decision = latest.get(cluster.cluster_id)
+            cards.append(ClusterCardView(
+                cluster_id=cluster.cluster_id,
+                ordinal=cluster.ordinal,
+                cluster_status=cluster.status,
+                assignment_status=(
+                    latest_decision.status if latest_decision is not None else None
+                ),
+                person_id=(
+                    latest_decision.person_id if latest_decision is not None else None
+                ),
+                photo_count=cluster.photo_count,
+            ))
+        return cards
+
+    def cluster_members(
+        self,
+        cluster_run_id: UUID,
+        cluster_id: UUID,
+    ) -> ClusterDetailView | None:
+        """单簇成员只读视图（数据中心缩略图墙数据源·阶段 3）.
+
+        展示口径：成员明细含被忽略照片（墙面展示时保留标记能力）；复用
+        :meth:`results` 的确定性排序（照片路径 + 脸序）。代际缺失或簇不在
+        该代际时返回 ``None``。
+        """
+        results = self.results(cluster_run_id)
+        if results is None:
+            return None
+        for cluster in results.clusters:
+            if cluster.cluster_id == cluster_id:
+                return cluster
+        return None
 
     def assignments_active(self, cluster_run_id: UUID) -> list:
         """Return the generation's active (suggested/confirmed) decisions."""

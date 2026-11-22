@@ -20,6 +20,8 @@ from PySide6.QtCore import QObject, Slot
 
 from photo_archiver.application.dtos.cluster_results import (
     ApprovedClusterView,
+    ClusterCardView,
+    ClusterDetailView,
 )
 from photo_archiver.application.services.cluster_folder_export_service import (
     ClusterFolderExportService,
@@ -133,6 +135,34 @@ class DataCenterController(QObject):
                     name = person.name
             resolved.append(replace(view, person_name=name))
         return resolved
+
+    def list_cluster_cards(self, cluster_run_id: UUID) -> list[ClusterCardView]:
+        """Return the generation's ALL clusters with resolved person names.
+
+        Owner 2026-11-22（迁移主线·阶段 3）：浏览口径升级为全部簇+指派状
+        态（聚类与终审工作台语义）——人名解析与 :meth:`list_approved_clusters`
+        同模式：人员存在 → ``person_name`` 填充；已删 → None（回落「簇NN」）。
+        """
+        cards = self._cluster_results.cluster_cards(cluster_run_id)
+        if self._person_repository is None:
+            return cards
+        resolved: list[ClusterCardView] = []
+        for card in cards:
+            name: str | None = None
+            if card.person_id is not None:
+                person = self._person_repository.find_by_id(card.person_id)
+                if person is not None:
+                    name = person.name
+            resolved.append(replace(card, person_name=name))
+        return resolved
+
+    def cluster_members(
+        self,
+        cluster_run_id: UUID,
+        cluster_id: UUID,
+    ) -> ClusterDetailView | None:
+        """Return one cluster's member details（缩略图墙数据源）."""
+        return self._cluster_results.cluster_members(cluster_run_id, cluster_id)
 
     def photo_for(self, photo_id: UUID) -> Photo | None:
         """Return the photo entity behind a tree row (detail dialog input)."""
