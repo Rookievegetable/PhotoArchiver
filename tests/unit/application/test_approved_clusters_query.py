@@ -302,7 +302,11 @@ def test_cluster_cards_lists_all_clusters_with_status_labels():
 
 
 def test_cluster_cards_latest_decision_wins_per_cluster():
-    """逐簇最新决策行扫描与 approved_clusters 同源（首见即最新）。"""
+    """逐簇最新决策行扫描与 approved_clusters 同源（首见即最新）。
+
+    两行决策必须显式钉住 created_at——同刻创建时排序回落 id（随机），
+    "更晚 confirmed"会随机器翻车（datetime.now() 同刻教训）。
+    """
     harness = _Harness()
     run, cluster_run = harness.seed_generation()
     obs = harness.seed_photo(run.id, "photos/a.jpg")
@@ -311,8 +315,13 @@ def test_cluster_cards_latest_decision_wins_per_cluster():
     harness.assignments.add_assignments([
         ClusterPersonAssignment(
             cluster_id=cluster.id, person_id=person, status="suggested",
+            created_at=datetime(2026, 1, 1, 8, 0),
         ),
-        harness.confirmed(cluster.id, person),  # 更晚的 confirmed 行
+        ClusterPersonAssignment(
+            cluster_id=cluster.id, person_id=person,
+            status="confirmed", source=ASSIGNMENT_SOURCE_MANUAL,
+            created_at=datetime(2026, 1, 1, 9, 0),  # 更晚的 confirmed 行
+        ),
     ])
 
     cards = harness.service.cluster_cards(cluster_run.id)
