@@ -3,7 +3,7 @@
 > 日期：2026-11-22
 > 分支：`ui/consistency-refinement`
 > 基线：`cb0a6bc`
-> 状态：四个实施阶段已提交；自动化与离屏视觉门禁通过；真实桌面人工验收待 Owner。
+> 状态：四个实施阶段与实机反馈修复轮已提交；自动化、离屏视觉与合成数据实机检查通过；真实数据桌面人工验收待 Owner。
 
 ## 1. 批准范围
 
@@ -24,6 +24,7 @@
 | 1 共享视觉 | `3bddecb` | 尺寸 token；输入控件、按钮、复选/单选、菜单和 tooltip 状态；品牌蓝白勾；设置按钮焦点；状态栏空闲收起；共享空态与数据中心恢复入口。 |
 | 2 页面减负 | `ea0bd3d` | 人员页分标签、两行工具栏、可折叠帮助/统计；概览五步条；数据工具分组说明卡与动作状态同步；设置三组；筛选批量操作；照片占位卡和无图 HD；数据中心刷新、错误重试、真实计数和失败警示。 |
 | 3 可达性与响应式 | `f3e41c2` | 核心列表 StrongFocus；双击/Enter 共用 activated；品牌焦点环；批量计划滚动明细；任务中重试门控；人员表小窗横向滚动；导航加宽消除六字裁切。 |
+| 4 实机反馈成熟度 | `428ba4e` | 消除导航项原生焦点黑框；删除运行后复位失效筛选；同步删除/归档后刷新工作区快照；终审入口直达聚类标签；人员页本地动作纳入忙碌门控；数据中心批量解析照片；缩略图回写 id→row；簇导出重名与空路径口径；显式默认识别偏好三态；归档预览滚动；分组框/滚动条/弹层/半选样式。 |
 
 ## 3. 自动化门禁
 
@@ -35,6 +36,7 @@
 | 1 | 2174 passed / 8 skipped / 1 xfailed | 最终复核 PASS，0 BLOCKING |
 | 2 | 2192 passed / 8 skipped / 1 xfailed | PASS，0 BLOCKING |
 | 3 | 2197 passed / 8 skipped / 1 xfailed | PASS WITH OBSERVATIONS，0 BLOCKING |
+| 4 | 2221 passed / 8 skipped / 1 xfailed | PASS WITH OBSERVATIONS，0 BLOCKING |
 
 最终附加检查：
 
@@ -72,6 +74,13 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q
 
 矩阵发现的人员页最低宽度与导航裁切已修复。最终 `temp/ui_review/stage3_final/` 中，浅色 100% 与深色 150% 的概览/人员页复查均为 PASS，无剩余视觉阻断。
 
+### 第 4 轮实机反馈
+
+- Owner 实机截图定位到左侧导航选中项内部仍绘制 Windows 原生焦点矩形；`outline: none` 不覆盖该路径。
+- 修复采用导航委托仅清除 `State_HasFocus`，保留 StrongFocus、键盘方向键、选中底色与品牌左缘。
+- 合成数据真实桌面复核：选中“人员与分组”后无原生黑框；状态栏保持就绪，未触生产数据。
+- `temp/ui_review/maturity_shots/` 重新渲染浅色 100% 与深色 150% 人员页；分组框、滚动条、弹层与半选状态已纳入 QSS。
+
 ### 自动化交互覆盖
 
 - 主导航支持键盘焦点与方向键。
@@ -92,6 +101,6 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q
 
 ## 6. 交付边界
 
-- 四个实施提交均只在本地 `ui/consistency-refinement` 分支，未推送远端。
+- 五个实施提交均只在本地 `ui/consistency-refinement` 分支，未推送远端。
 - 未修改生产数据库、照片原件、导航顺序、终审/归档业务规则或危险确认链。
 - 工作树中原有未跟踪资料、安装包目录与其他文档未纳入上述提交。
