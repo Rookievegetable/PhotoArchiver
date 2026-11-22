@@ -26,6 +26,7 @@
 | 3 可达性与响应式 | `f3e41c2` | 核心列表 StrongFocus；双击/Enter 共用 activated；品牌焦点环；批量计划滚动明细；任务中重试门控；人员表小窗横向滚动；导航加宽消除六字裁切。 |
 | 4 实机反馈成熟度 | `428ba4e` | 消除导航项原生焦点黑框；删除运行后复位失效筛选；同步删除/归档后刷新工作区快照；终审入口直达聚类标签；人员页本地动作纳入忙碌门控；数据中心批量解析照片；缩略图回写 id→row；簇导出重名与空路径口径；显式默认识别偏好三态；归档预览滚动；分组框/滚动条/弹层/半选样式。 |
 | 5 数值按钮命中区 | `ccef8c8` | SpinBox/DoubleSpinBox/DateTimeEdit 上下按钮改为右侧固定按钮带内两枚独立可见按钮；文本区预留 30px 右内边距；按钮 hover/pressed/disabled 与主题化上下箭头统一；几何探针确认文本区不侵入按钮区，QTest 验证按钮命中和按钮左侧外不误触。 |
+| 6 簇导出重定义 | `43a9ef3` | 人名文件夹去掉「簇NN_」前缀，未指派回落簇号；数据工具「导出数据」改为代际选择＋目标文件夹，只提交人工终审通过且已指派人员的簇照片；集成测试同步适配通用导出控制器链与簇导出取消链。 |
 
 ## 3. 自动化门禁
 
@@ -39,6 +40,7 @@
 | 3 | 2197 passed / 8 skipped / 1 xfailed | PASS WITH OBSERVATIONS，0 BLOCKING |
 | 4 | 2221 passed / 8 skipped / 1 xfailed | PASS WITH OBSERVATIONS，0 BLOCKING |
 | 5 | 2225 passed / 8 skipped / 1 xfailed | 定向视觉/几何/点击探针通过；全量通过 |
+| 6 | 2218 passed / 8 skipped / 1 xfailed | 簇导出命名/对话框/接线/集成取消定向通过；全量通过 |
 
 最终附加检查：
 
@@ -91,6 +93,15 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q
 - QTest 点击验证：按钮中心分别加/减 0.05；按钮左缘外一像素点击不改变数值。
 - `temp/ui_review/spinbox_shots/` 复查浅/深设置页，两枚按钮边界清晰。
 
+### 第 6 轮簇导出重定义
+
+- Owner 实机截图定位到导出目录为「簇NN_人名」，要求去掉人名前面的簇名。
+- `ClusterFolderExportService._cluster_folder_name` 改为人员名优先；同名簇照片合并到同一人员文件夹，文件撞名仍由 `dup-N` 协商兜底。
+- 新增 `ClusterExportDialog`：选择聚类代际、显示终审簇/照片摘要、选择目标文件夹；读取失败在对话框内可见，无终审簇时禁用导出。
+- 数据工具「导出数据」不再走通用目录台账导出，改为复用数据处理中心簇导出 Worker 管线；任务名/取消/完成摘要统一为簇导出。
+- 集成测试中旧通用 UI 导出触发改为直接控制器提交，保留 controller→task→service→exporter 覆盖；取消集成改为簇导出阻塞服务。
+- `temp/ui_review/cluster_export_shots/` 浅深主题数据工具卡文案已复查。
+
 ### 自动化交互覆盖
 
 - 主导航支持键盘焦点与方向键。
@@ -111,6 +122,6 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q
 
 ## 6. 交付边界
 
-- 六个实施提交均只在本地 `ui/consistency-refinement` 分支，未推送远端。
+- 七个实施提交均只在本地 `ui/consistency-refinement` 分支，未推送远端。
 - 未修改生产数据库、照片原件、导航顺序、终审/归档业务规则或危险确认链。
 - 工作树中原有未跟踪资料、安装包目录与其他文档未纳入上述提交。
