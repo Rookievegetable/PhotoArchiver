@@ -73,6 +73,14 @@ def test_empty_generation_disables_export(qtbot) -> None:
     assert not _ok_button(dialog).isEnabled()
 
 
+def test_zero_photo_generation_disables_export(qtbot) -> None:
+    loader = Mock(return_value=[_cluster(0)])
+    dialog = _dialog(qtbot, [_run(0)], loader)
+
+    assert dialog._summary_label.text() == text.CLUSTER_EXPORT_EMPTY
+    assert not _ok_button(dialog).isEnabled()
+
+
 def test_no_runs_shows_guidance_and_disables_export(qtbot) -> None:
     dialog = _dialog(qtbot, [], Mock())
 

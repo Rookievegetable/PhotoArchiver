@@ -134,8 +134,8 @@ def test_data_tools_page_holds_maintenance_actions(nav) -> None:
 def test_data_tools_card_triggers_its_action(nav, monkeypatch) -> None:
     """卡片点击＝对应 QAction.trigger（处理器链/准入语义不变）。
 
-    导出卡点击走真实 `_on_export_clicked` → ExportDialog（模态）——基类
-    QDialog.exec 打桩成立即返回，点击链路完整但不阻塞。
+    导出卡点击走真实 `_on_export_clicked` → ClusterExportDialog（模态）——
+    基类 QDialog.exec 打桩成立即返回，点击链路完整但不阻塞。
     """
     from PySide6.QtWidgets import QDialog
 

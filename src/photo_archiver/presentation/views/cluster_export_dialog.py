@@ -161,10 +161,10 @@ class ClusterExportDialog(QDialog):
         self._refresh_accept_state()
 
     def _refresh_summary(self) -> None:
-        if not self._clusters:
+        total_photos = sum(cluster.photo_count for cluster in self._clusters)
+        if total_photos <= 0:
             self._summary_label.setText(text.CLUSTER_EXPORT_EMPTY)
             return
-        total_photos = sum(cluster.photo_count for cluster in self._clusters)
         self._summary_label.setText(text.CLUSTER_EXPORT_SUMMARY.format(
             clusters=len(self._clusters), photos=total_photos,
         ))
@@ -172,7 +172,9 @@ class ClusterExportDialog(QDialog):
     def _refresh_accept_state(self) -> None:
         ok_button = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         if ok_button is not None:
-            ok_button.setEnabled(bool(self._clusters))
+            ok_button.setEnabled(any(
+                cluster.photo_count > 0 for cluster in self._clusters
+            ))
 
     def _on_browse(self) -> None:
         folder = QFileDialog.getExistingDirectory(

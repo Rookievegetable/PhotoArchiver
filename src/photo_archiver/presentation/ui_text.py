@@ -384,7 +384,8 @@ DATA_CENTER_EXPORT_NOTHING = "当前代际没有可导出的已终审簇。"
 CLUSTER_EXPORT_DIALOG_TITLE = "导出已审核聚类数据"
 CLUSTER_EXPORT_GENERATION_LABEL = "聚类代际："
 CLUSTER_EXPORT_HINT = (
-    "仅导出选中代际中人工终审通过且已指派人员的簇照片；照片复制，不移动原件。"
+    "仅导出选中代际中人工终审通过且已指派人员的簇照片；已删除人员回落簇号；"
+    "照片复制，不移动原件。"
 )
 CLUSTER_EXPORT_TARGET_LABEL = "目标文件夹："
 CLUSTER_EXPORT_TARGET_PLACEHOLDER = "请选择用于存放人员照片文件夹的目标目录…"
