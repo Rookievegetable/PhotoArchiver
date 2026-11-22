@@ -25,6 +25,7 @@
 | 2 页面减负 | `ea0bd3d` | 人员页分标签、两行工具栏、可折叠帮助/统计；概览五步条；数据工具分组说明卡与动作状态同步；设置三组；筛选批量操作；照片占位卡和无图 HD；数据中心刷新、错误重试、真实计数和失败警示。 |
 | 3 可达性与响应式 | `f3e41c2` | 核心列表 StrongFocus；双击/Enter 共用 activated；品牌焦点环；批量计划滚动明细；任务中重试门控；人员表小窗横向滚动；导航加宽消除六字裁切。 |
 | 4 实机反馈成熟度 | `428ba4e` | 消除导航项原生焦点黑框；删除运行后复位失效筛选；同步删除/归档后刷新工作区快照；终审入口直达聚类标签；人员页本地动作纳入忙碌门控；数据中心批量解析照片；缩略图回写 id→row；簇导出重名与空路径口径；显式默认识别偏好三态；归档预览滚动；分组框/滚动条/弹层/半选样式。 |
+| 5 数值按钮命中区 | `ccef8c8` | SpinBox/DoubleSpinBox/DateTimeEdit 上下按钮改为右侧固定按钮带内两枚独立可见按钮；文本区预留 30px 右内边距；按钮 hover/pressed/disabled 与主题化上下箭头统一；几何探针确认文本区不侵入按钮区，QTest 验证按钮命中和按钮左侧外不误触。 |
 
 ## 3. 自动化门禁
 
@@ -37,6 +38,7 @@
 | 2 | 2192 passed / 8 skipped / 1 xfailed | PASS，0 BLOCKING |
 | 3 | 2197 passed / 8 skipped / 1 xfailed | PASS WITH OBSERVATIONS，0 BLOCKING |
 | 4 | 2221 passed / 8 skipped / 1 xfailed | PASS WITH OBSERVATIONS，0 BLOCKING |
+| 5 | 2225 passed / 8 skipped / 1 xfailed | 定向视觉/几何/点击探针通过；全量通过 |
 
 最终附加检查：
 
@@ -81,6 +83,14 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q
 - 合成数据真实桌面复核：选中“人员与分组”后无原生黑框；状态栏保持就绪，未触生产数据。
 - `temp/ui_review/maturity_shots/` 重新渲染浅色 100% 与深色 150% 人员页；分组框、滚动条、弹层与半选状态已纳入 QSS。
 
+### 第 5 轮数值按钮反馈
+
+- Owner 实机截图定位到设置页“匹配阈值 / 最大工作线程数”的上下按钮边界不清，按钮左缘易误触文本框。
+- `QSpinBox / QDoubleSpinBox / QDateTimeEdit` 统一为右侧固定按钮带；上下按钮宽 20px（含边框）、高 12px，上下之间留白，hover/pressed/disabled 有独立状态。
+- 文本区固定预留 30px 右内边距；子控件几何探针确认 `edit.right() < up.left()`。
+- QTest 点击验证：按钮中心分别加/减 0.05；按钮左缘外一像素点击不改变数值。
+- `temp/ui_review/spinbox_shots/` 复查浅/深设置页，两枚按钮边界清晰。
+
 ### 自动化交互覆盖
 
 - 主导航支持键盘焦点与方向键。
@@ -101,6 +111,6 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q
 
 ## 6. 交付边界
 
-- 五个实施提交均只在本地 `ui/consistency-refinement` 分支，未推送远端。
+- 六个实施提交均只在本地 `ui/consistency-refinement` 分支，未推送远端。
 - 未修改生产数据库、照片原件、导航顺序、终审/归档业务规则或危险确认链。
 - 工作树中原有未跟踪资料、安装包目录与其他文档未纳入上述提交。
