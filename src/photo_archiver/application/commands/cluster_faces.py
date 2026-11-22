@@ -36,6 +36,11 @@ class StartClusteringRunCommand:
       ``classify_scope(photo_face_count, ranges)`` 现算判定，取代"读存储
       scope_verdict"；缺省 ``(1, None)``（全部有脸照片）保持历史调用兼容，
       UI 侧按裁决显式传 [1]。
+    - ``roster_batch_id``（Owner 2026-11-22 裁决）：聚类时所选的人员名单
+      口径（导入批次 id；``None``＝全库名单）。聚类服务本体不消费该值
+      （簇仍不含人员归属），仅随 ``parameters`` 快照落库，供聚类完成后的
+      自动建议按同一名单口径执行——"点击时刻的选择"与"完成后的匹配"
+      因此一致，且代际可回溯当时的名单范围。
     """
 
     recognition_run_id: UUID
@@ -46,6 +51,7 @@ class StartClusteringRunCommand:
     selected_ranges: tuple[FaceCountRange, ...] = field(
         default_factory=lambda: (FaceCountRange(1, None),),
     )
+    roster_batch_id: UUID | None = None
 
     def __post_init__(self) -> None:
         """Validate the threshold ranges (cosine domain, non-negative)."""
@@ -69,4 +75,7 @@ class StartClusteringRunCommand:
             "dataset": self.dataset,
             "scope_filter": "face_count_ranges",
             "face_count_ranges": [str(face_range) for face_range in self.selected_ranges],
+            "roster_batch_id": (
+                str(self.roster_batch_id) if self.roster_batch_id is not None else None
+            ),
         }

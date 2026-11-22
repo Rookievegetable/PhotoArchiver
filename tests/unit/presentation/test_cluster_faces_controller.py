@@ -61,6 +61,22 @@ def test_start_cluster_uses_selected_run_dataset():
     assert executor.last_command.dataset == DATASET_SINGLE_RUN
 
 
+def test_start_cluster_passes_roster_batch_into_command():
+    """Owner 2026-11-22（名单口径进聚类链）：``roster_batch_id`` 透传进命令
+    并随 ``parameters`` 快照落库；缺省 ``None``＝全库名单。"""
+    batch_id = uuid4()
+
+    controller, executor = _make_controller()
+    assert controller.start_cluster(uuid4(), roster_batch_id=batch_id) is not None
+    assert executor.last_command.roster_batch_id == batch_id
+    assert executor.last_command.parameters()["roster_batch_id"] == str(batch_id)
+
+    fallback_controller, fallback_executor = _make_controller()
+    assert fallback_controller.start_cluster(uuid4()) is not None
+    assert fallback_executor.last_command.roster_batch_id is None
+    assert fallback_executor.last_command.parameters()["roster_batch_id"] is None
+
+
 def test_start_cluster_refuses_while_in_flight_and_releases_on_terminal():
     controller, executor = _make_controller()
     first = controller.start_cluster(uuid4())

@@ -83,9 +83,13 @@ def _stub_start(window, monkeypatch):
 
     calls: list[object] = []
     runnable = FakeRunnable()
+    # Owner 2026-11-22：入口新增 ``roster_batch_id`` 关键字（名单口径）——
+    # 桩签名必须随行，否则 TypeError 会触发 guarded 的模态警告阻断测试。
     monkeypatch.setattr(
         window._cluster_controller, "start_cluster",
-        lambda run_id, selected_ranges=None: (calls.append(run_id) or runnable),
+        lambda run_id, selected_ranges=None, roster_batch_id=None: (
+            calls.append(run_id) or runnable
+        ),
     )
     return calls, runnable
 

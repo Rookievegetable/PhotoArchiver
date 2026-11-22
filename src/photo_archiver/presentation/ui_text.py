@@ -643,6 +643,10 @@ PAIRING_WORKBENCH_AUTO_CONFIRM_DONE = "位置自动确认 {auto_confirmed} 项�
 # ---- 聚类完成后自动生成建议（任务书阶段 B / D3=A3） ----
 CLUSTER_AUTO_SUGGEST_DONE = "已按名单顺序自动生成建议"
 CLUSTER_AUTO_SUGGEST_SKIPPED_ROSTER = "名单为空，未生成建议；导入名单后可点击「生成建议」。"
+# Owner 2026-11-22：聚类界面可选人员名单（导入批次）——批次侧空名单的跳过文案。
+CLUSTER_AUTO_SUGGEST_SKIPPED_BATCH_ROSTER = (
+    "所选名单批次为空，未生成建议；向该批次导入名单后可点击「生成建议」。"
+)
 CLUSTER_AUTO_SUGGEST_FAILED = "自动生成建议失败：{detail}"
 
 # ---- 详图内嵌导航（任务书阶段 C / D4=B1） ----

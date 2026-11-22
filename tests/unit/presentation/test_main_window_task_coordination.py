@@ -520,3 +520,108 @@ def test_cluster_results_dialog_open_does_not_reserve(
         assert window._task_coordinator.is_busy  # 批量准入占位（正确语义）
         window._task_coordinator.cancel()  # 清场：协作式取消
         qtbot.waitUntil(lambda: not window._task_coordinator.is_busy, timeout=30000)
+
+
+# ---- Owner 2026-11-22：名单口径进聚类链（自动建议按命令快照执行） ----
+
+def _suggest_summary_stub(**overrides):
+    from types import SimpleNamespace as _NS
+    base = dict(
+        suggestions=1, sample_matched=0, ordered=1,
+        unmatched_clusters=(), persons_without_cluster=(),
+        auto_confirmed=0, auto_confirm_blocked_reason=None,
+    )
+    base.update(overrides)
+    return _NS(**base)
+
+
+def test_auto_suggest_uses_snapshot_roster_batch(window, monkeypatch):
+    """参数快照的 ``roster_batch_id`` → 建议命令的 ``source_batch_id``。"""
+    from photo_archiver.application.commands import StartSuggestPairingsCommand
+    from photo_archiver.domain import FaceClusterRun
+
+    batch_id = uuid4()
+    cluster_run = FaceClusterRun(
+        recognition_run_id=uuid4(), algorithm_version="v1", cluster_count=1,
+        id=uuid4(),
+        parameters={"roster_batch_id": str(batch_id)},
+    )
+    persons = [SimpleNamespace(id=uuid4(), source_batch_id=batch_id)]
+    suggest_mock = Mock(return_value=_suggest_summary_stub())
+    monkeypatch.setattr(
+        window._context.services.list_persons, "execute", Mock(return_value=persons),
+    )
+    monkeypatch.setattr(
+        window._context.services.suggest_pairings, "execute", suggest_mock,
+    )
+
+    window._auto_suggest_after_clustering(cluster_run)
+
+    assert suggest_mock.call_count == 1
+    command = suggest_mock.call_args[0][0]
+    assert isinstance(command, StartSuggestPairingsCommand)
+    assert command.cluster_run_id == cluster_run.id
+    assert command.source_batch_id == batch_id
+    assert "已按名单顺序自动生成建议" in window._status_label.text()
+
+
+def test_auto_suggest_skips_empty_batch_roster(window, monkeypatch):
+    """所选批次无人 → 跳过并明示（批次变体文案），不调用建议服务。"""
+    from photo_archiver.domain import FaceClusterRun
+
+    batch_id = uuid4()
+    cluster_run = FaceClusterRun(
+        recognition_run_id=uuid4(), algorithm_version="v1", cluster_count=1,
+        id=uuid4(),
+        parameters={"roster_batch_id": str(batch_id)},
+    )
+    suggest_mock = Mock()
+    monkeypatch.setattr(
+        window._context.services.list_persons, "execute", Mock(return_value=[]),
+    )
+    monkeypatch.setattr(
+        window._context.services.suggest_pairings, "execute", suggest_mock,
+    )
+
+    window._auto_suggest_after_clustering(cluster_run)
+
+    assert suggest_mock.call_count == 0
+    assert "所选名单批次为空" in window._status_label.text()
+
+
+def test_auto_suggest_without_snapshot_falls_back_to_global_roster(window, monkeypatch):
+    """历史代际（无 ``roster_batch_id`` 快照键）→ ``None``＝全库名单（回放兼容）。"""
+    from photo_archiver.domain import FaceClusterRun
+
+    cluster_run = FaceClusterRun(
+        recognition_run_id=uuid4(), algorithm_version="v1", cluster_count=1,
+        id=uuid4(),
+    )
+    suggest_mock = Mock(return_value=_suggest_summary_stub())
+    monkeypatch.setattr(
+        window._context.services.list_persons, "execute",
+        Mock(return_value=[SimpleNamespace(id=uuid4(), source_batch_id=uuid4())]),
+    )
+    monkeypatch.setattr(
+        window._context.services.suggest_pairings, "execute", suggest_mock,
+    )
+
+    window._auto_suggest_after_clustering(cluster_run)
+
+    assert suggest_mock.call_count == 1
+    command = suggest_mock.call_args[0][0]
+    assert command.source_batch_id is None
+
+
+def test_roster_batch_from_parameters_ignores_malformed_value():
+    """快照值损坏（非 UUID 字符串）→ 回落 ``None``，不阻断匹配。"""
+    from photo_archiver.domain import FaceClusterRun
+    from photo_archiver.presentation.views.main_window import MainWindow
+
+    cluster_run = FaceClusterRun(
+        recognition_run_id=uuid4(), algorithm_version="v1",
+        parameters={"roster_batch_id": "not-a-uuid"},
+    )
+    assert MainWindow._roster_batch_from_parameters(cluster_run) is None
+    empty = FaceClusterRun(recognition_run_id=uuid4(), algorithm_version="v1")
+    assert MainWindow._roster_batch_from_parameters(empty) is None

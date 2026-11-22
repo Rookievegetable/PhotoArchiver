@@ -1416,19 +1416,36 @@ class MainWindow(QMainWindow):
         与「生成建议」按钮同一服务、同一规则（样本匹配 → 位置配对 → C-2
         准入）；空代际/空名单跳过并明示；失败不吞（日志 + 状态栏），不影响
         聚类完成状态。
+
+        Owner 2026-11-22（名单口径进聚类链）：名单范围取**聚类命令的参数
+        快照**（``roster_batch_id``——点击「运行人脸聚类」时刻聚类界面所选
+        人员名单），而非完成时刻的界面状态，保证"点击时刻的选择"与"完成后
+        的匹配"一致；旧代际/未传名单＝``None``＝全库名单（历史行为）。
         """
         if cluster_run.cluster_count == 0:
             return
-        if not self._context.services.list_persons.execute():
-            self._status_label.setText(
-                self._status_label.text() + " · " + text.CLUSTER_AUTO_SUGGEST_SKIPPED_ROSTER,
+        roster_batch_id = self._roster_batch_from_parameters(cluster_run)
+        persons = self._context.services.list_persons.execute()
+        if roster_batch_id is not None:
+            persons = [
+                person for person in persons
+                if person.source_batch_id == roster_batch_id
+            ]
+        if not persons:
+            skipped = (
+                text.CLUSTER_AUTO_SUGGEST_SKIPPED_BATCH_ROSTER
+                if roster_batch_id is not None
+                else text.CLUSTER_AUTO_SUGGEST_SKIPPED_ROSTER
             )
+            self._status_label.setText(self._status_label.text() + " · " + skipped)
             return
         if cluster_run.id is None:  # pragma: no cover - 实体恒生成 id
             return
         try:
             summary = self._context.services.suggest_pairings.execute(
-                StartSuggestPairingsCommand(cluster_run.id),
+                StartSuggestPairingsCommand(
+                    cluster_run.id, source_batch_id=roster_batch_id,
+                ),
             )
         except Exception as exc:  # noqa: BLE001 - GUI boundary（不吞、不改聚类终态）
             logger.exception("Auto-suggest after clustering failed")
@@ -1458,6 +1475,25 @@ class MainWindow(QMainWindow):
             )
             feedback += "；" + text.PAIRING_WORKBENCH_AUTO_CONFIRM_BLOCKED.format(reason=reason)
         self._status_label.setText(self._status_label.text() + " · " + feedback)
+
+    @staticmethod
+    def _roster_batch_from_parameters(cluster_run: FaceClusterRun) -> UUID | None:
+        """回读聚类命令快照里的名单口径（``roster_batch_id``）。
+
+        快照经 JSON 落库，UUID 以字符串形态存取；缺键/格式异常（历史代际
+        或手改数据）一律回落 ``None``＝全库名单，绝不让审计字段阻断匹配。
+        """
+        raw = cluster_run.parameters.get("roster_batch_id")
+        if raw is None:
+            return None
+        try:
+            return UUID(str(raw))
+        except (ValueError, TypeError, AttributeError):
+            logger.warning(
+                "Ignoring malformed roster_batch_id in cluster run parameters: {!r}",
+                raw,
+            )
+            return None
 
     def _append_match_summary(self, event: TaskCompleted) -> None:
         """Append run statistics after a recognition task finishes.
@@ -2150,11 +2186,16 @@ class MainWindow(QMainWindow):
 
     @_exclusive(task_label("face_clustering"))
     def _on_cluster_run_clicked(self) -> None:
-        """Start one clustering execution over the whole-library feature dataset.
+        """Start one clustering execution over the selected feature dataset.
 
         任务书 §3/D2：点击先弹聚类范围选择（五档脸数预设，默认 [1]），随后
-        以全库最新特征数据集发起聚类（锚点 = 页面所选识别运行，代际挂靠与
-        历史查看不变）。
+        以所选特征数据（single_run 口径）发起聚类，锚点 = 页面所选识别运行
+        （代际挂靠与历史查看不变）。
+
+        Owner 2026-11-22（名单口径进聚类链）：人员名单口径取聚类界面所在
+        页面的当前名单选择（阶段 1 过渡＝人员页批次筛选；阶段 2 迁移后＝
+        数据中心人员名单下拉），随命令进参数快照——聚类完成后的自动建议
+        按同一名单口径执行。
         """
         run_id = self._people_admin_page.selected_recognition_run_id()
         if run_id is None:
@@ -2164,7 +2205,9 @@ class MainWindow(QMainWindow):
         if not dialog.exec():
             return
         runnable = self._cluster_controller.start_cluster(
-            run_id, selected_ranges=dialog.selected_ranges,
+            run_id,
+            selected_ranges=dialog.selected_ranges,
+            roster_batch_id=self._people_admin_page.selected_source_batch_id(),
         )
         if runnable is None:
             reason = self._cluster_controller.last_refusal_reason
