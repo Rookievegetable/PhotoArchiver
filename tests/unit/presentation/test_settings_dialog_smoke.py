@@ -51,6 +51,23 @@ def test_settings_dialog_constructs_and_loads_fields(qtbot) -> None:
     dialog.close()
 
 
+def test_settings_dialog_groups_fields_by_purpose(qtbot) -> None:
+    from photo_archiver.presentation import ui_text as text
+
+    dialog = SettingsDialog(SettingsController(SettingsService(InMemoryUserSettingsStore(), None)))
+    qtbot.addWidget(dialog)
+
+    assert dialog._appearance_group.title() == text.SETTINGS_APPEARANCE_GROUP
+    assert dialog._paths_group.title() == text.SETTINGS_PATHS_GROUP
+    assert dialog._recognition_group.title() == text.SETTINGS_RECOGNITION_GROUP
+    assert dialog._theme_combo.parentWidget() is dialog._appearance_group
+    assert dialog._language_combo.parentWidget() is dialog._appearance_group
+    assert dialog._import_path_edit.parentWidget().parentWidget() is dialog._paths_group
+    assert dialog._archive_root_edit.parentWidget().parentWidget() is dialog._paths_group
+    assert dialog._threshold_spin.parentWidget() is dialog._recognition_group
+    assert dialog._workers_spin.parentWidget() is dialog._recognition_group
+
+
 def test_settings_dialog_cancel_returns_rejected_without_save(qtbot) -> None:
     """Cancel button must reject the dialog without calling the service save."""
     persisted = UserPreferences()

@@ -48,17 +48,17 @@ class EmptyState(QWidget):
         style_section_title(title_label)
         outer.addWidget(title_label)
 
-        if detail:
-            detail_row = QHBoxLayout()
-            detail_row.addStretch(1)
-            detail_label = QLabel(detail, self)
-            detail_label.setMaximumWidth(560)
-            detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            detail_label.setWordWrap(True)
-            style_page_subtitle(detail_label)
-            detail_row.addWidget(detail_label)
-            detail_row.addStretch(1)
-            outer.addLayout(detail_row)
+        detail_row = QHBoxLayout()
+        detail_row.addStretch(1)
+        self._detail_label = QLabel(detail, self)
+        self._detail_label.setMaximumWidth(560)
+        self._detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._detail_label.setWordWrap(True)
+        self._detail_label.setVisible(bool(detail))
+        style_page_subtitle(self._detail_label)
+        detail_row.addWidget(self._detail_label)
+        detail_row.addStretch(1)
+        outer.addLayout(detail_row)
 
         self._action_button: QPushButton | None = None
         if action_text:
@@ -68,6 +68,11 @@ class EmptyState(QWidget):
             outer.addSpacing(4)
             outer.addWidget(self._action_button, 0, Qt.AlignmentFlag.AlignCenter)
         outer.addStretch(1)
+
+    def set_detail(self, detail: str) -> None:
+        """Update recoverable detail text without rebuilding the empty surface."""
+        self._detail_label.setText(detail)
+        self._detail_label.setVisible(bool(detail))
 
     @property
     def action_button(self) -> QPushButton | None:

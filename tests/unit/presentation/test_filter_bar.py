@@ -64,6 +64,43 @@ def test_default_state_is_no_constraint(qtbot) -> None:
     assert recorder.last is None
 
 
+def test_status_bulk_actions_emit_once_and_share_unrestricted_summary(qtbot) -> None:
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+    recorder = _CriteriaRecorder(bar)
+
+    bar._select_no_statuses_button.click()
+    assert len(recorder.emissions) == 1
+    assert recorder.last is None
+    none_summary = bar.summary_text
+    assert all(not check.isChecked() for check in bar._status_checks.values())
+
+    bar._select_all_statuses_button.click()
+    assert len(recorder.emissions) == 2
+    assert recorder.last is None
+    assert bar.summary_text == none_summary
+    assert all(check.isChecked() for check in bar._status_checks.values())
+
+
+def test_status_bulk_actions_preserve_other_axes(qtbot) -> None:
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+    alice = _make_person("Alice")
+    bar.set_persons([alice])
+    bar._person_combo.setCurrentIndex(0)
+    recorder = _CriteriaRecorder(bar)
+
+    bar._select_no_statuses_button.click()
+    none_criteria = recorder.last
+    none_summary = bar.summary_text
+    bar._select_all_statuses_button.click()
+
+    assert recorder.last == none_criteria
+    assert bar.summary_text == none_summary
+    assert recorder.last[0].person_id == alice.id
+    assert recorder.last[0].match_status is None
+
+
 def test_single_status_emits_single_criteria(qtbot) -> None:
     bar = FilterBar()
     qtbot.addWidget(bar)
@@ -187,7 +224,7 @@ def test_clear_resets_every_axis_to_unset(qtbot) -> None:
     bar.clear()
 
     assert recorder.last is None
-    assert all(not check.isChecked() for check in bar._status_checks.values())
+    assert all(check.isChecked() for check in bar._status_checks.values())
     assert bar._time_mode_combo.currentIndex() == 0  # back to "全部时间"
     assert not bar._from_edit.isVisible() and not bar._to_edit.isVisible()
 
@@ -357,7 +394,7 @@ def test_clear_resets_person_axis_too(qtbot) -> None:
 
     assert recorder.last is None
     assert bar._person_combo.currentIndex() == -1
-    assert all(not check.isChecked() for check in bar._status_checks.values())
+    assert all(check.isChecked() for check in bar._status_checks.values())
 
 
 def test_unmatched_option_emits_sentinel_criteria(qtbot) -> None:

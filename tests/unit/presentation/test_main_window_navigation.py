@@ -16,12 +16,23 @@ import pytest
 pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QPushButton, QToolBar, QToolButton, QMessageBox
+from PySide6.QtWidgets import (
+    QCommandLinkButton,
+    QFrame,
+    QLabel,
+    QPushButton,
+    QToolBar,
+    QToolButton,
+    QMessageBox,
+)
 
 from photo_archiver.application.dtos.workspace import (
     ModelAvailability, WorkspaceStatus,
 )
 from photo_archiver.presentation import ui_text as text
+from photo_archiver.presentation.visual_style import (
+    BANNER_OBJECT_NAME, SEVERITY_PROPERTY,
+)
 from photo_archiver.presentation.views import main_window as module
 from photo_archiver.presentation.views.main_window import MainWindow
 
@@ -83,19 +94,30 @@ def test_main_toolbar_hosts_plugin_actions_only(nav) -> None:
 
 
 def test_data_tools_page_holds_maintenance_actions(nav) -> None:
-    """维护四入口＝数据工具页操作卡（参考图基线：文字按钮行 → 卡片网格）。
+    """维护四入口＝数据工具页操作卡（阶段 2 §4-C：可见标题＋两行描述）。
 
     卡片点击经 ``action.trigger()`` 走原处理器链——卡片文本必须与 QAction
-    文本一致，且主工具栏不出现任何维护入口（D1 裁决保持）。
+    文本一致，描述（description）来自 DATA_TOOLS_*_DESC，两组标题均在页
+    面上，且主工具栏不出现任何维护入口（D1 裁决保持）。
     """
     window = nav.window
-    cards = window.findChildren(QPushButton, "ActionCard")
+    cards = window.findChildren(QCommandLinkButton, "ActionCard")
     assert len(cards) == 4
     labels = {card.text() for card in cards}
     assert labels == {
         text.ACTION_EXPORT_DATA, text.ACTION_DETECT_DUPLICATES,
         text.ACTION_REANALYZE_ALL, text.ACTION_DELETE_PERSON,
     }
+    descriptions = {card.description() for card in cards}
+    assert descriptions == {
+        text.DATA_TOOLS_EXPORT_DESC, text.DATA_TOOLS_DUPLICATES_DESC,
+        text.DATA_TOOLS_REANALYZE_DESC, text.DATA_TOOLS_DELETE_PERSON_DESC,
+    }
+    page = window._pages.widget(4)
+    page_texts = {label.text() for label in page.findChildren(QLabel)}
+    assert {
+        text.DATA_TOOLS_GENERAL_GROUP, text.DATA_TOOLS_MAINTENANCE_GROUP,
+    } <= page_texts
     main = window.findChild(QToolBar, "Main")
     assert main is not None
     assert not labels & {action.text() for action in main.actions()}
@@ -117,6 +139,70 @@ def test_data_tools_card_triggers_its_action(nav, monkeypatch) -> None:
         QDialog, "exec", lambda self: QDialog.DialogCode.Rejected,
     )
     export_card.click()  # 不抛出不阻塞即通过（exec 被桩化）
+
+
+def test_data_tools_groups_layout_and_danger_banner(nav) -> None:
+    """阶段 2 §4-C 分组几何：每组两卡同排等宽；维护组上方 danger Banner。"""
+    window = nav.window
+    window._nav_list.setCurrentRow(4)  # 隐藏页布局不激活——先切页再量几何
+    page = window._pages.widget(4)
+    assert page.isVisible()
+    cards = {
+        card.description(): card
+        for card in page.findChildren(QCommandLinkButton, "ActionCard")
+    }
+    assert len(cards) == 4
+    general = (
+        cards[text.DATA_TOOLS_EXPORT_DESC],
+        cards[text.DATA_TOOLS_DUPLICATES_DESC],
+    )
+    maintenance = (
+        cards[text.DATA_TOOLS_REANALYZE_DESC],
+        cards[text.DATA_TOOLS_DELETE_PERSON_DESC],
+    )
+    # 同组同排、组内等宽；两组不同排。
+    for group in (general, maintenance):
+        assert group[0].y() == group[1].y()
+        assert abs(group[0].width() - group[1].width()) <= 2
+    assert general[0].y() != maintenance[0].y()
+    # 维护组上方 danger Banner：severity=danger、文本＝维护提示。
+    banners = page.findChildren(QFrame, BANNER_OBJECT_NAME)
+    assert len(banners) == 1
+    banner = banners[0]
+    assert banner.property(SEVERITY_PROPERTY) == "danger"
+    assert general[0].y() < banner.y() < maintenance[0].y()
+    assert any(
+        label.text() == text.DATA_TOOLS_MAINTENANCE_WARNING
+        for label in banner.findChildren(QLabel)
+    )
+
+
+def test_data_tool_cards_sync_enabled_and_tooltip_with_action(nav) -> None:
+    """阶段 2 §4-C：卡片 enabled/tooltip 随 QAction.changed 同步。
+
+    初始化即同步（描述即 tooltip 兜底）；动作置灰 → 卡片置灰；动作获得
+    tooltip → 卡片 tooltip 变为「描述＋原因」组合。
+    """
+    window = nav.window
+    cards = {
+        card.description(): card
+        for card in window.findChildren(QCommandLinkButton, "ActionCard")
+    }
+    card = cards[text.DATA_TOOLS_EXPORT_DESC]
+    assert card.isEnabled()  # 初始化同步
+    # 初始化同步：tooltip＝描述（无动作 tooltip 时回落为动作文本）。
+    assert card.toolTip() == text.DATA_TOOLS_CARD_TOOLTIP.format(
+        description=text.DATA_TOOLS_EXPORT_DESC,
+        tooltip=window._export_action.toolTip(),
+    )
+    window._export_action.setToolTip("测试原因")
+    assert card.toolTip() == text.DATA_TOOLS_CARD_TOOLTIP.format(
+        description=text.DATA_TOOLS_EXPORT_DESC, tooltip="测试原因",
+    )
+    window._export_action.setEnabled(False)
+    assert not card.isEnabled()
+    window._export_action.setEnabled(True)
+    assert card.isEnabled()
 
 
 # 任务书 §3：扫描（登记+特征）不再要求名单——空库主 CTA 指向扫描；

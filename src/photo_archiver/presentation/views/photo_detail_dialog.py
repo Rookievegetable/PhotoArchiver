@@ -269,13 +269,11 @@ class PhotoDetailDialog(QDialog):
         self._preview = preview
         preview_grid.addWidget(preview, 0, 0, 1, 3)
         pixmap = QPixmap()
-        has_thumbnail = False
         if thumbnail_path is not None:
             pixmap.load(str(thumbnail_path))
         if not pixmap.isNull():
             # 占位即显：缩略图自然尺寸居中（不额外放大 256px 源）。
             preview.setPixmap(pixmap)
-            has_thumbnail = True
         else:
             preview.setText(text.PHOTO_DETAIL_THUMB_PENDING)
         # D4=B1：导航控件是预览 QLabel 的**子控件**（setGeometry 覆盖定位 +
@@ -295,7 +293,9 @@ class PhotoDetailDialog(QDialog):
 
         self._view_full_button = QPushButton(text.PHOTO_DETAIL_VIEW_FULL, self)
         self._view_full_button.clicked.connect(self._on_view_full_size_clicked)
-        self._view_full_button.setVisible(has_thumbnail)
+        # The original file may still be readable when thumbnail generation
+        # failed; always leave a direct HD attempt available.
+        self._view_full_button.setVisible(True)
         layout.addWidget(self._view_full_button)
 
         # 元数据标签持有引用：replace_photo（审核预览上一张/下一张）可重绑。

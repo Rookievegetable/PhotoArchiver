@@ -264,10 +264,15 @@ def test_t6_missing_original_keeps_thumbnail(qtbot, tmp_path) -> None:
     assert dialog._view_full_button.text() == text.PHOTO_DETAIL_VIEW_FULL
 
 
-def test_t7_no_thumbnail_no_original_pending(qtbot, tmp_path) -> None:
+def test_t7_no_thumbnail_still_allows_original_hd_attempt(qtbot, tmp_path) -> None:
     dialog = _make_dialog(qtbot, _photo(tmp_path, exists=False), None, None)
     assert dialog._preview.text() == text.PHOTO_DETAIL_THUMB_PENDING
-    assert not dialog._view_full_button.isVisible()
+    assert dialog._view_full_button.isVisible()
+
+    dialog._view_full_button.click()
+
+    qtbot.waitUntil(lambda: dialog._hd_status_label.isVisible(), timeout=5000)
+    assert dialog._view_full_button.isEnabled()
 
 
 # ---- T9/T10/T11：竞态防护与线程纪律 ----
@@ -466,7 +471,7 @@ def test_f_img1_no_thumbnail_failure_exits_eternal_loading(qtbot, tmp_path) -> N
     """③无缩略图分支：失败后"加载中"占位退出，预览区显示失败提示。"""
     dialog = _make_dialog(qtbot, _photo(tmp_path), None,
                           _fake_decoder([QImage()]))  # 解码失败
-    assert not dialog._view_full_button.isVisible()  # 初始（T7 基线）
+    assert dialog._view_full_button.isVisible()  # 无缩略图也可直接尝试原图
     dialog.replace_photo(_photo(tmp_path, "NEXT0032.JPG"))
     qtbot.waitUntil(lambda: dialog._hd_status_label.isVisible(), timeout=5000)
     assert text.PHOTO_DETAIL_HD_LOADING not in dialog._preview.text()

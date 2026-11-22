@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
     QDateTimeEdit,
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
@@ -66,6 +67,9 @@ from photo_archiver.presentation.ui_text import (
     FILTER_STATUS_PENDING,
     FILTER_STATUS_PLACEHOLDER_TOOLTIP,
     FILTER_STATUS_REJECTED,
+    FILTER_STATUS_SELECT_ALL,
+    FILTER_STATUS_SELECT_NONE,
+    FILTER_STATUS_SELECTION_HINT,
     FILTER_STATUS_UNMATCHED,
     FILTER_SUMMARY_NONE,
     FILTER_SUMMARY_PERSON,
@@ -77,7 +81,12 @@ from photo_archiver.presentation.ui_text import (
     FILTER_TIME_CUSTOM,
     FILTER_TO_TOOLTIP,
 )
-from photo_archiver.presentation.visual_style import style_section_title
+from photo_archiver.presentation.visual_style import (
+    ROLE_SECONDARY,
+    assign_role,
+    style_page_subtitle,
+    style_section_title,
+)
 
 # 状态复选框顺序（即并集查询顺序；key = criteria 状态值契约值）。
 _STATUS_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -156,7 +165,16 @@ class FilterBar(QWidget):
 
         # Status axis（DEC-06 按图推翻）：复选框多选＋实时计数。未勾选任何
         # 状态 = 该轴不设约束（不筛状态）；勾选 N 项 = N 条 criteria 并集。
-        outer.addWidget(QLabel(FILTER_PANEL_STATUS_TITLE, self))
+        status_header = QHBoxLayout()
+        status_header.addWidget(QLabel(FILTER_PANEL_STATUS_TITLE, self))
+        status_header.addStretch(1)
+        self._select_all_statuses_button = QPushButton(FILTER_STATUS_SELECT_ALL, self)
+        self._select_no_statuses_button = QPushButton(FILTER_STATUS_SELECT_NONE, self)
+        for button in (self._select_all_statuses_button, self._select_no_statuses_button):
+            assign_role(button, ROLE_SECONDARY)
+            button.setToolTip(FILTER_STATUS_SELECTION_HINT)
+            status_header.addWidget(button)
+        outer.addLayout(status_header)
         self._status_checks: dict[str, QCheckBox] = {}
         self._status_labels: dict[str, str] = {}
         self._status_counts: dict[str, int] = {}
@@ -167,6 +185,10 @@ class FilterBar(QWidget):
             outer.addWidget(check)
             self._status_checks[key] = check
             self._status_labels[key] = label
+        status_hint = QLabel(FILTER_STATUS_SELECTION_HINT, self)
+        status_hint.setWordWrap(True)
+        style_page_subtitle(status_hint)
+        outer.addWidget(status_hint)
 
         # Time mode axis (Batch 4): "全部时间" is the default — the from/to
         # edits only appear (and only constrain) after picking "自定义时间".
@@ -221,6 +243,12 @@ class FilterBar(QWidget):
         self._from_edit.dateTimeChanged.connect(self._emit_criteria)
         self._to_edit.dateTimeChanged.connect(self._emit_criteria)
         self._clear_button.clicked.connect(self.clear)
+        self._select_all_statuses_button.clicked.connect(
+            lambda: self._set_all_statuses(True),
+        )
+        self._select_no_statuses_button.clicked.connect(
+            lambda: self._set_all_statuses(False),
+        )
 
     def _on_time_mode_changed(self, index: int) -> None:
         """Custom time reveals both edits; all-time hides and unsets them."""
@@ -414,6 +442,19 @@ class FilterBar(QWidget):
             FILTER_SUMMARY_SEPARATOR.join(parts) if parts else FILTER_SUMMARY_NONE,
         )
 
+    def _set_all_statuses(self, checked: bool) -> None:
+        """Set the four status boxes as one action with a single emission."""
+        previous = [check.blockSignals(True) for check in self._status_checks.values()]
+        try:
+            for check in self._status_checks.values():
+                check.setChecked(checked)
+        finally:
+            for check, was_blocked in zip(
+                self._status_checks.values(), previous, strict=True,
+            ):
+                check.blockSignals(was_blocked)
+        self._emit_criteria()
+
     def clear(self) -> None:
         """Reset all axes to unset and emit criteria via the single _emit_criteria path.
 
@@ -425,8 +466,15 @@ class FilterBar(QWidget):
         line_edit = self._person_combo.lineEdit()
         if line_edit is not None:
             line_edit.clear()
-        for check in self._status_checks.values():
-            check.setChecked(False)
+        previous = [check.blockSignals(True) for check in self._status_checks.values()]
+        try:
+            for check in self._status_checks.values():
+                check.setChecked(True)
+        finally:
+            for check, was_blocked in zip(
+                self._status_checks.values(), previous, strict=True,
+            ):
+                check.blockSignals(was_blocked)
         self._time_mode_combo.setCurrentIndex(0)  # 回"全部时间"（隐藏起止编辑）
         self._from_edit.setDateTime(QDateTime.currentDateTime().addYears(-1))
         self._to_edit.setDateTime(QDateTime.currentDateTime())

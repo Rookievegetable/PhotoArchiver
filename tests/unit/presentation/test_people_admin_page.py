@@ -23,9 +23,14 @@ from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTabWidget,
+    QToolButton,
     QWidget,
 )
 
@@ -1395,7 +1400,12 @@ def test_stats_card_keeps_empty_state_visibility_semantics(
 ) -> None:
     """空态语义（F-PEO①）：四数区隐藏时卡组本身与口径说明仍常驻。"""
     page, _repositories, _world = _page_with_stats(tmp_path, qtbot, names=())
-    card = page.findChild(QFrame, CARD_OBJECT_NAME)
+    # 阶段 2：聚类卡移入第二页后 Qt 子级顺序不再保证统计卡先被 findChild
+    # 命中——按统计卡契约（maxWidth(280)）精确选取（断言强度不降）。
+    card = next(
+        c for c in page.findChildren(QFrame, CARD_OBJECT_NAME)
+        if c.maximumWidth() == 280
+    )
     assert card is not None
     assert page._stats_empty_label.text() == text.PEOPLE_PAGE_STATS_EMPTY_NO_ROSTER
     assert page._stats_values.isVisibleTo(page) is False
@@ -1408,43 +1418,73 @@ def test_stats_card_keeps_empty_state_visibility_semantics(
     assert notes[0].isVisibleTo(card) is True
 
 
-def test_toolbar_row_groups_preserve_order_and_roles(populated) -> None:
-    """工具行分组（Owner 2026-10-31：「⋯ 更多 ▾」收纳撤除，两个批量危险
-    入口平铺回工具栏）：平铺按钮＝添加(primary)｜导入(secondary)｜
-    编辑/上移/下移(secondary)｜删除所选/按批次删除/清空所有人员(danger)；
-    按钮角色赋值与处理器/确认对话框链零变化。"""
+def _toolbar_layouts(page) -> tuple[QHBoxLayout | None, QHBoxLayout | None]:
+    """Return (primary_row, danger_row) toolbar layouts of the roster tab.
+
+    工具两行是名单页布局的直接子布局——遍历页内每个 widget 布局的子布局
+    定位（聚类卡移入第二页后工具行不再挂在页面顶层布局下）。
+    """
+    layouts = []
+    for widget in [page, *page.findChildren(QWidget)]:
+        lay = widget.layout()
+        if lay is None:
+            continue
+        for index in range(lay.count()):
+            item = lay.itemAt(index)
+            if item is not None and item.layout() is not None:
+                layouts.append(item.layout())
+    primary = next(
+        (lay for lay in layouts if lay.indexOf(page._add_button) >= 0), None,
+    )
+    danger = next(
+        (lay for lay in layouts if lay.indexOf(page._delete_button) >= 0), None,
+    )
+    return primary, danger
+
+
+def test_toolbar_rows_preserve_order_and_roles(populated) -> None:
+    """阶段 2：工具栏固定两行——第一行＝添加(primary)｜导入(secondary)｜
+    编辑/上移/下移(secondary)；第二行＝删除所选/按批次删除/清空所有人员
+    三个 danger 平铺（styleRole=danger＝实底红，样式链零变化）；
+    按钮角色赋值与处理器/确认对话框链零变化，无更多菜单/自研 FlowLayout。"""
     page, _, _ = populated
-    toolbar = None
-    for index in range(page.layout().count()):
-        item = page.layout().itemAt(index)
-        candidate = item.layout() if item is not None else None
-        if candidate is not None and candidate.indexOf(page._add_button) >= 0:
-            toolbar = candidate
-            break
-    assert toolbar is not None
-    flat_buttons = (
+    primary, danger = _toolbar_layouts(page)
+    assert primary is not None and danger is not None
+    row1 = (
         page._add_button, page._import_button, page._edit_button,
-        page._move_up_button, page._move_down_button, page._delete_button,
-        page._delete_batch_button, page._clear_all_button,
+        page._move_up_button, page._move_down_button,
     )
-    roles = (
+    roles1 = (
         ROLE_PRIMARY, ROLE_SECONDARY, ROLE_SECONDARY, ROLE_SECONDARY,
-        ROLE_SECONDARY, ROLE_DANGER, ROLE_DANGER, ROLE_DANGER,
+        ROLE_SECONDARY,
     )
-    indices = [toolbar.indexOf(button) for button in flat_buttons]
-    assert indices == sorted(indices)  # 平铺按钮顺序不变
-    for button, role in zip(flat_buttons, roles, strict=True):
-        assert toolbar.indexOf(button) >= 0
+    row2 = (
+        page._delete_button, page._delete_batch_button, page._clear_all_button,
+    )
+    indices1 = [primary.indexOf(button) for button in row1]
+    assert indices1 == sorted(indices1)  # 第一行按钮顺序不变
+    for button, role in zip(row1, roles1, strict=True):
+        assert primary.indexOf(button) >= 0
+        assert danger.indexOf(button) < 0  # 不在第二行
         assert button_role(button) == role
-    # 两个批量危险入口按各自可用性置灰（替代原「更多」菜单的门）。
-    assert button_role(page._delete_batch_button) == ROLE_DANGER
-    assert button_role(page._clear_all_button) == ROLE_DANGER
+    indices2 = [danger.indexOf(button) for button in row2]
+    assert indices2 == sorted(indices2)  # 第二行平铺顺序不变
+    for button in row2:
+        assert danger.indexOf(button) >= 0
+        assert primary.indexOf(button) < 0  # 不在第一行
+        assert button_role(button) == ROLE_DANGER
     assert not hasattr(page, "_more_button")
-    spacers = [
-        toolbar.itemAt(index) for index in range(toolbar.count())
-        if toolbar.itemAt(index).spacerItem() is not None
+    # 两行布局各自以 stretch 收尾（第一行含一组组间距）。
+    spacers1 = [
+        item for item in (primary.itemAt(i) for i in range(primary.count()))
+        if item is not None and item.spacerItem() is not None
     ]
-    assert len(spacers) == 3  # 两组间距＋末尾 stretch
+    spacers2 = [
+        item for item in (danger.itemAt(i) for i in range(danger.count()))
+        if item is not None and item.spacerItem() is not None
+    ]
+    assert len(spacers1) == 2  # 组间距＋末尾 stretch
+    assert len(spacers2) == 1  # 末尾 stretch
 
 
 def test_header_check_selects_and_clears_all_rows(populated) -> None:
@@ -1564,3 +1604,118 @@ def test_people_clustering_section_is_card_with_danger_entries_in_place(
     assert not hasattr(page, "_delete_run_photos_button")
     assert page._delete_run_record_button in buttons
     assert button_role(page._delete_run_record_button) == ROLE_DANGER
+
+
+# ── 阶段 2（ui/consistency-refinement）：标签页结构 / 折叠帮助 / 跨标签选择 ────
+
+
+def _page_tabs(page) -> QTabWidget:
+    tabs = page.findChild(QTabWidget)
+    assert tabs is not None
+    return tabs
+
+
+def test_page_has_shared_header_with_two_tabs_roster_default(populated) -> None:
+    """共享页头下 QTabWidget 两页：人员名单（默认）/ 聚类与终审。"""
+    page, _, _ = populated
+    tabs = _page_tabs(page)
+    assert tabs.count() == 2
+    assert tabs.tabText(0) == text.PEOPLE_PAGE_ROSTER_TAB
+    assert tabs.tabText(1) == text.PEOPLE_PAGE_CLUSTER_TAB
+    assert tabs.currentIndex() == 0  # 默认名单页
+    roster_tab, cluster_tab = tabs.widget(0), tabs.widget(1)
+    assert roster_tab is not None and cluster_tab is not None
+    # 名单控件在第一页；聚类 Card 及其按钮整体移到第二页。
+    assert page._table in roster_tab.findChildren(QTableWidget)
+    assert page._batch_combo in roster_tab.findChildren(type(page._batch_combo))
+    assert page._cluster_run_button in cluster_tab.findChildren(QPushButton)
+    assert page._cluster_results_button in cluster_tab.findChildren(QPushButton)
+    assert page._delete_run_record_button in cluster_tab.findChildren(QPushButton)
+    assert page._cluster_run_button not in roster_tab.findChildren(QPushButton)
+
+
+def test_hint_collapses_to_short_summary_with_full_text_accessible(populated) -> None:
+    """长 PEOPLE_PAGE_HINT 改为「首句摘要 + 可折叠完整说明」：完整文本保留
+    在 tooltip 与折叠标签中（可访问性不降级），默认收起、展开可复原。"""
+    page, _, _ = populated
+    assert isinstance(page._hint_toggle, QToolButton)
+    assert page._hint_short.text() != text.PEOPLE_PAGE_HINT
+    assert page._hint_short.toolTip() == text.PEOPLE_PAGE_HINT
+    assert page._hint_toggle.toolTip() == text.PEOPLE_PAGE_HINT
+    assert not page._hint_detail.isVisibleTo(page)  # 默认收起
+
+    page._hint_toggle.setChecked(True)
+    assert page._hint_detail.isVisibleTo(page)
+    assert page._hint_detail.text() == text.PEOPLE_PAGE_HINT
+
+    page._hint_toggle.setChecked(False)
+    assert not page._hint_detail.isVisibleTo(page)
+
+
+def test_stats_card_collapsible_and_refresh_keeps_state(populated) -> None:
+    """统计卡默认展开；收起后标题与展开入口保留；refresh 不重置折叠态。"""
+    page, _, _ = populated
+    tabs = _page_tabs(page)
+    assert page._stats_content.isVisibleTo(page)  # 默认展开
+    assert page._stats_toggle.text() == text.PEOPLE_PAGE_STATS_COLLAPSE
+    # 标题与口径说明在折叠态仍可见（展开入口常驻）。
+    page._stats_toggle.setChecked(False)
+    assert not page._stats_content.isVisibleTo(page)
+    assert page._stats_toggle.text() == text.PEOPLE_PAGE_STATS_EXPAND
+    assert tabs.currentIndex() == 0
+
+    page.refresh()
+    assert not page._stats_content.isVisibleTo(page)  # 折叠态不被重置
+    assert page._stats_toggle.text() == text.PEOPLE_PAGE_STATS_EXPAND
+
+    page._stats_toggle.setChecked(True)
+    assert page._stats_content.isVisibleTo(page)
+    assert page._stats_toggle.text() == text.PEOPLE_PAGE_STATS_COLLAPSE
+
+
+def test_tab_switch_keeps_batch_and_run_selection(populated, tmp_path: Path) -> None:
+    """跨标签选择保持：名单页批次筛选与聚类页识别运行选择在标签切换与
+    refresh 后均不丢失（两页各自的选择互不干扰）。"""
+    page, _, repositories = populated
+    _import_batch_and_select(page, repositories, tmp_path, [
+        ("批张", "EA1"),
+    ], tag="tabsel")
+    batch_id = page.selected_source_batch_id()
+    assert batch_id is not None
+    run = _seed_recognition_run(repositories)
+    page.refresh_clustering()
+    assert page.selected_recognition_run_id() == run.id
+
+    tabs = _page_tabs(page)
+    tabs.setCurrentIndex(1)  # 切到聚类页
+    assert page.selected_source_batch_id() == batch_id
+    assert page.selected_recognition_run_id() == run.id
+    # 聚类页上切换运行后再回名单页：两页选择各自保持。
+    page._cluster_run_combo.setCurrentIndex(0)
+    page._on_cluster_run_changed(0)
+    tabs.setCurrentIndex(0)
+    assert page.selected_source_batch_id() == batch_id
+    assert page.selected_recognition_run_id() == run.id
+
+    page.refresh()
+    assert page.selected_source_batch_id() == batch_id  # 批次筛选不因 refresh 丢失
+    assert page.selected_recognition_run_id() == run.id  # run 选择按 id 锚定保持
+
+
+def test_stats_content_contains_labels_and_card_stays_maxwidth_280(populated) -> None:
+    """折叠重构不破坏统计卡契约：内容区挂在卡下、标签属性名零变化。"""
+    page, _, _ = populated
+    card = next(
+        c for c in page.findChildren(QFrame, CARD_OBJECT_NAME)
+        if c.maximumWidth() == 280
+    )
+    assert card.maximumWidth() == 280
+    assert page._stats_content.parent() is card
+    descendants = set(card.findChildren(QWidget))
+    for attribute in (
+        "_stats_anchor_label", "_stats_values", "_stats_photo_label",
+        "_stats_face_label", "_stats_matched_label", "_stats_unmatched_label",
+        "_stats_empty_label",
+    ):
+        assert getattr(page, attribute) in descendants
+    assert page._stats_toggle.parent() is card

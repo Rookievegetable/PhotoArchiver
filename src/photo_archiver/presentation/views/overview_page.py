@@ -1,20 +1,21 @@
-"""Overview page: welcome banner, five step cards and one primary CTA.
+"""Overview page: welcome banner, a five-step strip and one primary CTA.
 
 Batch 3 (UI/UX 收口) flow-driven workbench home. The widget renders an
 :class:`OverviewModel` produced by :class:`OverviewPresenter` and re-emits
 the chosen primary action; it performs no queries and holds no business
 rules (Widget 不访问 Repository/SQLite, DEP-003/DEP-004).
 
-阶段 2（§4-B 布局重组）：五步文本行改为五张步骤卡（P0-4 ``QFrame#Card``），
-页首新增欢迎横幅（P0-4 ``QFrame#Banner`` severity=info）。数据语义不变：
-仍由 :class:`OverviewModel` 单独驱动渲染，单一 primary CTA，任务期经
-:func:`set_busy` 禁用；``render_model``/``set_busy``/``primary_clicked``/
-``_primary_button``/``_model`` 签名与属性名不变。
+阶段 2（§4-B 布局重组）：五张全宽纵卡改为紧凑五步横排（步骤条）——五张
+P0-4 ``QFrame#Card`` 等宽一行排布，每卡＝序号 + 标题 + 说明（说明文字自动
+换行）。页首欢迎横幅（P0-4 ``QFrame#Banner`` severity=info）不变。数据语
+义不变：仍由 :class:`OverviewModel` 单独驱动渲染，单一 primary CTA（恒不
+显示），任务期经 :func:`set_busy` 禁用；``render_model``/``set_busy``/
+``primary_clicked``/``_primary_button``/``_model`` 签名与属性名不变。
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal, Slot
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -50,8 +51,8 @@ class OverviewPage(QWidget):
     primary_clicked = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        """Build the static frame: title, welcome banner, five step cards,
-        primary CTA and the privacy note."""
+        """Build the static frame: title, welcome banner, the five-step
+        strip, primary CTA and the privacy note."""
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
@@ -81,32 +82,50 @@ class OverviewPage(QWidget):
         banner_layout.addWidget(welcome)
         layout.addWidget(banner)
 
+        # 阶段 2 §4-B：五步紧凑横排（步骤条）——五张等宽 QFrame#Card 一行
+        # 排布，每卡＝序号 + 标题 + 说明；不引入自研 FlowLayout（窄窗口下
+        # 文本换行收敛高度，卡片等比收窄）。
         self._step_cards: list[QFrame] = []
+        self._step_numbers: list[QLabel] = []
         self._step_titles: list[QLabel] = []
         self._step_details: list[QLabel] = []
-        for _ in range(_STEP_COUNT):
+        steps_row = QHBoxLayout()
+        steps_row.setSpacing(12)
+        for index in range(_STEP_COUNT):
             card = QFrame(self)
             style_card(card)
-            card_layout = QVBoxLayout(card)
+            card_layout = QHBoxLayout(card)
             card_layout.setContentsMargins(12, 10, 12, 10)
-            card_layout.setSpacing(6)
-            title = QLabel(card)
-            bold = title.font()
+            card_layout.setSpacing(8)
+            number = QLabel(str(index + 1), card)
+            bold_number = number.font()
+            bold_number.setBold(True)
+            number.setFont(bold_number)
+            # 序号与步骤标题顶对齐（步骤条观感：序号锚定卡首）。
+            number.setAlignment(Qt.AlignmentFlag.AlignTop)
+            text_column = QWidget(card)
+            column_layout = QVBoxLayout(text_column)
+            column_layout.setContentsMargins(0, 0, 0, 0)
+            column_layout.setSpacing(4)
+            step_title = QLabel(text_column)
+            bold = step_title.font()
             bold.setBold(True)
-            title.setFont(bold)
+            step_title.setFont(bold)
+            step_title.setWordWrap(True)
             # 追加轮 23（Owner）：状态徽章撤除——本页只做最基础的操作指引，
-            # 不做状态管理；卡片仅含步骤标题与说明文字。
-            card_header = QHBoxLayout()
-            card_header.addWidget(title)
-            card_header.addStretch()
-            detail = QLabel(card)
-            detail.setWordWrap(True)
-            card_layout.addLayout(card_header)
-            card_layout.addWidget(detail)
-            layout.addWidget(card)
+            # 不做状态管理；卡片仅含序号、步骤标题与说明文字。
+            step_detail = QLabel(text_column)
+            step_detail.setWordWrap(True)
+            column_layout.addWidget(step_title)
+            column_layout.addWidget(step_detail)
+            card_layout.addWidget(number)
+            card_layout.addWidget(text_column, 1)
+            steps_row.addWidget(card, 1)
             self._step_cards.append(card)
-            self._step_titles.append(title)
-            self._step_details.append(detail)
+            self._step_numbers.append(number)
+            self._step_titles.append(step_title)
+            self._step_details.append(step_detail)
+        layout.addLayout(steps_row)
 
         layout.addStretch()
         # 参考图基线：主 CTA 右对齐常规尺寸（不再全宽横贯页面）。
@@ -135,7 +154,7 @@ class OverviewPage(QWidget):
             self.primary_clicked.emit(self._model.primary)
 
     def render_model(self, model: OverviewModel) -> None:
-        """Replace the step cards' text, CTA label and CTA enablement.
+        """Replace the step strip's text, CTA label and CTA enablement.
 
         语义与阶段 2 前一致：只渲染模型内容；模型步数不足时多余卡片隐藏
         （空快照 → 五卡全隐、无 CTA），不引入任何新行为分支。

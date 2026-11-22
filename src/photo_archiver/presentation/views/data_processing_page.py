@@ -21,6 +21,7 @@ PhotoDetailDialog）。导出＝按簇复制到所选目录（照片复制不移
 
 from uuid import UUID
 
+from loguru import logger
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -60,10 +61,14 @@ from photo_archiver.presentation.ui_text import (
     DATA_CENTER_EMPTY_ACTION,
     DATA_CENTER_EMPTY_DETAIL,
     DATA_CENTER_EMPTY_TITLE,
+    DATA_CENTER_ERROR_DETAIL,
+    DATA_CENTER_ERROR_TITLE,
     DATA_CENTER_EXPORT_BUTTON,
     DATA_CENTER_EXPORT_BUTTON_COUNTED,
     DATA_CENTER_EXPORT_SUMMARY,
     DATA_CENTER_EXPORT_SUMMARY_TITLE,
+    DATA_CENTER_REFRESH_BUTTON,
+    DATA_CENTER_RETRY_BUTTON,
     DATA_CENTER_RUN_LABEL,
     DATA_CENTER_RUN_NONE,
     DATA_CENTER_SUBTITLE,
@@ -176,6 +181,10 @@ class DataProcessingPage(QWidget):
         toolbar_layout.addWidget(run_label)
         toolbar_layout.addWidget(self._run_combo)
         toolbar_layout.addStretch()
+        self._refresh_button = QPushButton(DATA_CENTER_REFRESH_BUTTON, toolbar)
+        self._refresh_button.clicked.connect(self.refresh)
+        assign_role(self._refresh_button, ROLE_SECONDARY)
+        toolbar_layout.addWidget(self._refresh_button)
         self._export_button = QPushButton(DATA_CENTER_EXPORT_BUTTON, toolbar)
         self._export_button.clicked.connect(self._on_export_clicked)
         assign_role(self._export_button, ROLE_SUCCESS)
@@ -187,6 +196,7 @@ class DataProcessingPage(QWidget):
         self._views.addWidget(self._build_groups_view())  # index 0: 分组视图
         self._views.addWidget(self._build_photos_view())  # index 1: 照片视图
         self._views.addWidget(self._build_empty_view())  # index 2: 全局空态
+        self._views.addWidget(self._build_error_view())  # index 3: 读取失败/重试
         layout.addWidget(self._views, 1)
 
     def _build_groups_view(self) -> QWidget:
@@ -262,16 +272,43 @@ class DataProcessingPage(QWidget):
         self._empty_state.action_requested.connect(self.people_requested.emit)
         return self._empty_state
 
+    def _build_error_view(self) -> QWidget:
+        """Build an inline read-failure surface whose action retries in place."""
+        self._error_state = EmptyState(
+            DATA_CENTER_ERROR_TITLE,
+            icon_name="folder",
+            action_text=DATA_CENTER_RETRY_BUTTON,
+            parent=self,
+        )
+        self._error_state.action_requested.connect(self.refresh)
+        return self._error_state
+
+    def _show_error(self, error: Exception) -> None:
+        logger.exception("Data processing page read failed: {}", error)
+        self._clusters = []
+        self._group_list.clear()
+        self._wall_model.load_photos([])
+        self._subtitle.setText(DATA_CENTER_SUBTITLE.format(cluster_count=0, photo_count=0))
+        self._export_button.setEnabled(False)
+        self._error_state.set_detail(
+            DATA_CENTER_ERROR_DETAIL.format(detail=str(error) or type(error).__name__),
+        )
+        self._views.setCurrentIndex(3)
+
     # ---- Public protocol (window wiring) ----
 
     def refresh(self) -> None:
         """Reload generations and clusters while preserving a valid selection."""
-        self._reload_runs()
-        self._reload_clusters()
+        try:
+            self._reload_runs()
+            self._reload_clusters()
+        except Exception as error:  # noqa: BLE001 - UI read boundary with retry
+            self._show_error(error)
 
     def set_busy(self, busy: bool) -> None:
         """Gray the export entry while any window task runs（窗口任务联动）."""
         self._busy = busy
+        self._refresh_button.setEnabled(not busy)
         self._export_button.setEnabled(
             not busy and self._total_photo_count() > 0,
         )
@@ -282,18 +319,16 @@ class DataProcessingPage(QWidget):
         return list(self._clusters)
 
     def show_export_summary(self, result: FolderExportResult) -> None:
-        """Report one finished export run（窗口任务终态回调）."""
-        QMessageBox.information(
-            self,
-            DATA_CENTER_EXPORT_SUMMARY_TITLE,
-            DATA_CENTER_EXPORT_SUMMARY.format(
-                exported=result.exported,
-                skipped=result.skipped,
-                failed=result.failed,
-            )
-            + "".join(f"\n· {error}" for error in result.errors[:5])
-            + ("…" if len(result.errors) > 5 else ""),
+        """Report one finished export run with an honest result severity."""
+        message = DATA_CENTER_EXPORT_SUMMARY.format(
+            exported=result.exported,
+            skipped=result.skipped,
+            failed=result.failed,
+        ) + "".join(f"\n· {error}" for error in result.errors[:5]) + (
+            "…" if len(result.errors) > 5 else ""
         )
+        report = QMessageBox.warning if result.failed or result.errors else QMessageBox.information
+        report(self, DATA_CENTER_EXPORT_SUMMARY_TITLE, message)
 
     # ---- Internals: generation / cluster loading ----
 
@@ -377,15 +412,19 @@ class DataProcessingPage(QWidget):
         return f"{name}\n{DATA_CENTER_CLUSTER_PHOTOS.format(count=cluster.photo_count)}"
 
     @staticmethod
-    def _cluster_title_text(cluster: ApprovedClusterView) -> str:
-        """Return the photos-view header（簇NN 人名 · N 张）."""
+    def _cluster_title_text(
+        cluster: ApprovedClusterView,
+        resolved_count: int | None = None,
+    ) -> str:
+        """Return the photos-view header using the resolved wall count."""
         name = DATA_CENTER_CLUSTER_NAME.format(
             ordinal=cluster.ordinal,
             person=cluster.person_name if cluster.person_name else "",
         ) if cluster.person_name else DATA_CENTER_CLUSTER_NAME_UNNAMED.format(
             ordinal=cluster.ordinal,
         )
-        return f"{name} · {DATA_CENTER_CLUSTER_PHOTOS.format(count=cluster.photo_count)}"
+        count = cluster.photo_count if resolved_count is None else resolved_count
+        return f"{name} · {DATA_CENTER_CLUSTER_PHOTOS.format(count=count)}"
 
     @staticmethod
     def _export_button_text(photo_count: int) -> str:
@@ -407,15 +446,19 @@ class DataProcessingPage(QWidget):
             return
         cluster = self._clusters[row]
         self._current_cluster = cluster
-        self._cluster_title.setText(self._cluster_title_text(cluster))
         photos: list[Photo] = []
         photo_ids: list[UUID] = []
-        for approved in cluster.photos:
-            photo = self._controller.photo_for(approved.photo_id)
-            if photo is None or photo.id is None:
-                continue
-            photos.append(photo)
-            photo_ids.append(photo.id)
+        try:
+            for approved in cluster.photos:
+                photo = self._controller.photo_for(approved.photo_id)
+                if photo is None or photo.id is None:
+                    continue
+                photos.append(photo)
+                photo_ids.append(photo.id)
+        except Exception as error:  # noqa: BLE001 - UI read boundary with retry
+            self._show_error(error)
+            return
+        self._cluster_title.setText(self._cluster_title_text(cluster, len(photos)))
         self._photos_by_id = dict(zip(photo_ids, photos))
         self._wall_model.load_photos(photos)
         if self._photo_services is not None:
@@ -451,7 +494,10 @@ class DataProcessingPage(QWidget):
 
     def _on_run_changed(self, _index: int) -> None:
         """Switch generations on combo change（无代际时保持空态）."""
-        self._reload_clusters()
+        try:
+            self._reload_clusters()
+        except Exception as error:  # noqa: BLE001 - UI read boundary with retry
+            self._show_error(error)
 
     def _on_export_clicked(self) -> None:
         """Emit the export request when the current generation has clusters."""

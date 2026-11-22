@@ -193,7 +193,7 @@ def test_export_gating_and_summary(page, controller, monkeypatch):
     assert page._export_button.isEnabled()
 
     box = Mock()
-    monkeypatch.setattr(QMessageBox, "information", box)
+    monkeypatch.setattr(QMessageBox, "warning", box)
     page.show_export_summary(FolderExportResult(exported=5, skipped=2, failed=1))
     assert "成功 5 张" in box.call_args[0][2]
 
@@ -250,3 +250,39 @@ def test_zero_photo_cluster_cannot_be_exported_after_busy_release(page, controll
     page._on_export_clicked()
 
     assert not page._export_button.isEnabled()
+
+
+def test_read_failure_has_inline_retry_and_recovers(page, controller):
+    controller.list_runs.side_effect = RuntimeError("database offline")
+
+    page.refresh()
+
+    assert page._views.currentIndex() == 3
+    assert "database offline" in page._error_state._detail_label.text()
+    assert not page._export_button.isEnabled()
+
+    run = Mock(id=uuid4())
+    controller.list_runs.side_effect = None
+    controller.list_runs.return_value = [run]
+    controller.list_approved_clusters.return_value = [_cluster(1, "甲", 1)]
+    page._error_state.action_button.click()
+
+    assert page._views.currentIndex() == 0
+    assert page._run_combo.currentData() == run.id
+
+
+def test_group_title_counts_resolved_photos_when_entities_are_missing(page, controller):
+    controller.list_runs.return_value = [Mock(id=uuid4())]
+    cluster = _cluster(2, "甲", 2)
+    controller.list_approved_clusters.return_value = [cluster]
+    entity = _entity(cluster.photos[0].photo_id, "only.jpg")
+    controller.photo_for.side_effect = lambda photo_id: (
+        entity if photo_id == entity.id else None
+    )
+    page.refresh()
+
+    page._on_group_clicked(page._group_list.item(0))
+
+    assert page._wall_model.rowCount() == 1
+    assert "1 张照片" in page._cluster_title.text()
+    assert "2 张照片" not in page._cluster_title.text()

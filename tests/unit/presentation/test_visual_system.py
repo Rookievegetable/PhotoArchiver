@@ -980,11 +980,11 @@ def test_overview_page_renders_banner_and_five_step_cards(qtbot) -> None:
     assert page._primary_button.toolTip() == "tip"
     assert page._primary_button.isEnabled()
     assert not any(card.isHidden() for card in cards)
-    # 追加轮 23（Owner）：状态徽章撤除——卡片只含步骤标题与说明文字。
+    # 追加轮 23（Owner）＋阶段 2 §4-B：卡片＝序号＋标题＋说明（徽章撤除）。
     first_labels = {label.text() for label in cards[0].findChildren(QLabel)}
-    assert first_labels == {"步骤0", "说明0"}
+    assert first_labels == {"1", "步骤0", "说明0"}
     assert {label.text() for label in cards[1].findChildren(QLabel)} == {
-        "步骤1", "说明1",
+        "2", "步骤1", "说明1",
     }
 
     page.set_busy(True, "扫描")
@@ -998,6 +998,45 @@ def test_overview_page_renders_banner_and_five_step_cards(qtbot) -> None:
     page.render_model(OverviewModel((), None, "", ""))
     assert all(card.isHidden() for card in cards)
     assert page._primary_button.isHidden()
+
+
+def test_overview_five_step_strip_geometry(qtbot) -> None:
+    """阶段 2 §4-B 几何：五步横排——等宽、默认内容宽不溢出、窄窗不溢出。
+
+    主窗口默认 1200x800，减 150px 导航 rail 与边框后页面约 1026px 宽；
+    五张等宽卡 + 4×12px 间距 + 2×24px 页边距必须全部落在页面内（说明文字
+    靠换行收敛高度，不引入自研 FlowLayout）。
+    """
+    from photo_archiver.presentation.controllers.overview_presenter import (
+        OverviewModel, OverviewStep,
+    )
+
+    page = OverviewPage()
+    qtbot.addWidget(page)
+    steps = tuple(
+        OverviewStep(
+            label=f"步骤标题{i}", done=i % 2 == 0,
+            detail=f"第{i}步说明文字较长，会自动换行到第二行内容。",
+        )
+        for i in range(5)
+    )
+    page.render_model(OverviewModel(steps, None, "", ""))
+    page.resize(1026, 760)
+    page.show()
+    limit = page.width() - 24  # 页面左右 24px 边距
+    widths = []
+    for card in page._step_cards:
+        assert not card.isHidden()
+        geo = card.geometry()
+        assert geo.right() <= limit, "五步横排溢出页面宽度"
+        assert geo.width() > 100  # 等宽下仍保有可读宽度
+        assert geo.height() <= 140  # 紧凑卡高（序号+标题+换行说明）
+        widths.append(geo.width())
+    assert max(widths) - min(widths) <= 2  # 等宽
+    # 窄窗口：卡片等比收窄、文本换行收敛，仍不溢出。
+    page.resize(640, 700)
+    for card in page._step_cards:
+        assert card.geometry().right() <= page.width() - 24
 
 
 def test_nav_rail_object_name_hook(library) -> None:
@@ -1081,6 +1120,20 @@ def test_button_pressed_and_secondary_disabled_declared() -> None:
         r'QPushButton\[styleRole="danger"\]:pressed \{[^}]*\}', qss,
     )
     assert pressed is not None and token("pa-danger-border") in pressed.group(0)
+
+
+def test_tab_and_checkable_toolbutton_states_use_theme_colors() -> None:
+    """新增标签/展开按钮不得回落到原生白字白底或系统紫色。"""
+    for theme in (THEME_LIGHT, THEME_DARK):
+        qss = build_stylesheet(theme)
+        assert "QTabBar::tab {" in qss
+        assert "QTabBar::tab:selected {" in qss
+        assert "QTabBar::tab:hover:!selected {" in qss
+        assert "QTabBar::tab:disabled {" in qss
+        assert "QToolButton:checked {" in qss
+        selected = re.search(r"QTabBar::tab:selected \{[^}]*\}", qss)
+        assert selected is not None
+        assert token("pa-accent-fg", theme) in selected.group(0)
 
 
 def test_menu_and_tooltip_rules_declared() -> None:

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -58,6 +59,7 @@ from photo_archiver.presentation.visual_style import (
     assign_role,
 )
 from photo_archiver.presentation.ui_text import (
+    SETTINGS_APPEARANCE_GROUP,
     SETTINGS_BROWSE_BUTTON,
     SETTINGS_DIALOG_TITLE,
     SETTINGS_ARCHIVE_ROOT_LABEL,
@@ -68,6 +70,8 @@ from photo_archiver.presentation.ui_text import (
     SETTINGS_LANGUAGE_CHOICES,
     SETTINGS_LANGUAGE_LABEL,
     SETTINGS_MAX_WORKERS_LABEL,
+    SETTINGS_PATHS_GROUP,
+    SETTINGS_RECOGNITION_GROUP,
     SETTINGS_SELECT_EXPORT_FOLDER,
     SETTINGS_SELECT_IMPORT_FOLDER,
     SETTINGS_SAVE_HINT,
@@ -167,15 +171,22 @@ class SettingsDialog(QDialog):
         self._workers_spin = QSpinBox(self)
         self._workers_spin.setRange(MIN_MAX_WORKERS, MAX_MAX_WORKERS)
 
-        form = QFormLayout()
-        form.addRow(SETTINGS_THEME_LABEL, self._theme_combo)
-        form.addRow(SETTINGS_LANGUAGE_LABEL, self._language_combo)
-        form.addRow(self._language_hint)
-        form.addRow(SETTINGS_IMPORT_PATH_LABEL, self._import_path_layout())
-        form.addRow(SETTINGS_EXPORT_PATH_LABEL, self._export_path_layout())
-        form.addRow(SETTINGS_ARCHIVE_ROOT_LABEL, self._archive_root_layout())
-        form.addRow(SETTINGS_THRESHOLD_LABEL, self._threshold_spin)
-        form.addRow(SETTINGS_MAX_WORKERS_LABEL, self._workers_spin)
+        self._appearance_group = QGroupBox(SETTINGS_APPEARANCE_GROUP, self)
+        appearance_form = QFormLayout(self._appearance_group)
+        appearance_form.addRow(SETTINGS_THEME_LABEL, self._theme_combo)
+        appearance_form.addRow(SETTINGS_LANGUAGE_LABEL, self._language_combo)
+        appearance_form.addRow(self._language_hint)
+
+        self._paths_group = QGroupBox(SETTINGS_PATHS_GROUP, self)
+        paths_form = QFormLayout(self._paths_group)
+        paths_form.addRow(SETTINGS_IMPORT_PATH_LABEL, self._import_path_layout())
+        paths_form.addRow(SETTINGS_EXPORT_PATH_LABEL, self._export_path_layout())
+        paths_form.addRow(SETTINGS_ARCHIVE_ROOT_LABEL, self._archive_root_layout())
+
+        self._recognition_group = QGroupBox(SETTINGS_RECOGNITION_GROUP, self)
+        recognition_form = QFormLayout(self._recognition_group)
+        recognition_form.addRow(SETTINGS_THRESHOLD_LABEL, self._threshold_spin)
+        recognition_form.addRow(SETTINGS_MAX_WORKERS_LABEL, self._workers_spin)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel,
@@ -191,7 +202,9 @@ class SettingsDialog(QDialog):
             assign_role(cancel_button, ROLE_SECONDARY)
 
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
+        layout.addWidget(self._appearance_group)
+        layout.addWidget(self._paths_group)
+        layout.addWidget(self._recognition_group)
         layout.addStretch(1)
         layout.addWidget(QLabel(SETTINGS_SAVE_HINT))
         layout.addWidget(buttons)

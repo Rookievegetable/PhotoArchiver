@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -333,11 +335,16 @@ class PeopleAdminPage(QWidget):
     # ── UI construction ──────────────────────────────────────────────────
 
     def _build_ui(self) -> None:
-        """Lay out page header, batch review row, toolbar, table + stats panel."""
+        """Lay out shared header + two tabs（名单 / 聚类）.
+
+        阶段 2（ui/consistency-refinement）：共享页头下 QTabWidget 两页——
+        「人员名单」（默认页）承载批次回看、两行工具栏、表格与统计卡；
+        「聚类与终审」承载原聚类 Card（运行选择/运行/结果/记录清理）。
+        页面信号、控件属性名、选择/聚类行为零变化。
+        """
         layout = QVBoxLayout(self)
 
-        # 参考图 A1/A2：页头大标题＋副标题（纯视觉容器）；原提示行整段语义
-        # 保留（调序说明在批次提示行常驻，副标题后仍保留原 hint 作为补充说明）。
+        # 参考图 A1/A2：页头大标题＋副标题（纯视觉容器；两标签页共享）。
         # 参考图基线（Owner 2026-10-30）：页头加品牌蓝图标，五页同一语言。
         header_layout = QHBoxLayout()
         header_layout.setContentsMargins(0, 0, 0, 0)
@@ -359,9 +366,43 @@ class PeopleAdminPage(QWidget):
         header_layout.addStretch()
         layout.addLayout(header_layout)
 
-        hint = QLabel(text.PEOPLE_PAGE_HINT, self)
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self._tabs = QTabWidget(self)
+        roster_tab = QWidget(self)
+        roster_layout = QVBoxLayout(roster_tab)
+        self._build_roster_tab(roster_layout)
+        self._tabs.addTab(roster_tab, text.PEOPLE_PAGE_ROSTER_TAB)
+        cluster_tab = QWidget(self)
+        cluster_layout = QVBoxLayout(cluster_tab)
+        self._build_clustering_ui(cluster_layout)
+        self._tabs.addTab(cluster_tab, text.PEOPLE_PAGE_CLUSTER_TAB)
+        self._tabs.setCurrentIndex(0)  # 默认名单页
+        # 聚类页停留期间名单表被隐藏：切回名单页时重摆表头全选框几何。
+        self._tabs.currentChanged.connect(self._on_tab_changed)
+        layout.addWidget(self._tabs)
+
+    def _build_roster_tab(self, layout: QVBoxLayout) -> None:
+        """Build the roster tab: collapsible hint, batch row, toolbar, table."""
+        # 原 PEOPLE_PAGE_HINT 整段文案改为「首句摘要 + 可折叠完整说明」：
+        # 完整文本保留在 tooltip 与折叠标签中（可访问性不降级）。
+        full_hint = text.PEOPLE_PAGE_HINT
+        hint_row = QHBoxLayout()
+        self._hint_short = QLabel(full_hint.split("。", 1)[0] + "。", self)
+        self._hint_short.setWordWrap(True)
+        self._hint_short.setToolTip(full_hint)
+        self._hint_toggle = QToolButton(self)
+        self._hint_toggle.setArrowType(Qt.ArrowType.RightArrow)  # 收起态
+        self._hint_toggle.setCheckable(True)
+        self._hint_toggle.setAutoRaise(True)
+        self._hint_toggle.setToolTip(full_hint)
+        self._hint_toggle.setAccessibleName(full_hint)
+        self._hint_toggle.toggled.connect(self._on_hint_toggled)
+        hint_row.addWidget(self._hint_short, 1)
+        hint_row.addWidget(self._hint_toggle)
+        layout.addLayout(hint_row)
+        self._hint_detail = QLabel(full_hint, self)
+        self._hint_detail.setWordWrap(True)
+        self._hint_detail.setVisible(False)  # 默认收起，点击箭头展开
+        layout.addWidget(self._hint_detail)
 
         review_row = QHBoxLayout()
         review_row.addWidget(QLabel(text.PEOPLE_PAGE_BATCH_FILTER_LABEL, self))
@@ -374,7 +415,10 @@ class PeopleAdminPage(QWidget):
         review_row.addStretch()
         layout.addLayout(review_row)
 
-        toolbar_row = QHBoxLayout()
+        # 工具栏固定两行（阶段 2）：第一行＝新增/导入＋编辑/上移/下移；
+        # 第二行＝三个 danger 入口平铺（styleRole=danger 即实底红，样式链
+        # 零变化）；不做更多菜单/自研 FlowLayout。
+        primary_row = QHBoxLayout()
         self._add_button = QPushButton(text.PEOPLE_PAGE_ADD_BUTTON, self)
         self._add_button.clicked.connect(self._on_add_clicked)
         assign_role(self._add_button, ROLE_PRIMARY)
@@ -388,6 +432,30 @@ class PeopleAdminPage(QWidget):
         self._move_down_button = QPushButton(text.PEOPLE_PAGE_MOVE_DOWN, self)
         self._move_down_button.clicked.connect(lambda: self.move_selected(1))
         assign_role(self._move_down_button, ROLE_SECONDARY)
+        # Fluent 图标（Owner 2026-10-30 裁决：DEC-10=A 按图推翻）——缺失字体
+        # 时优雅降级为纯文字；按钮语义/角色赋值零变化。
+        assign_button_icon(self._add_button, "add_friend", token("pa-accent-text"))
+        assign_button_icon(self._edit_button, "edit", token("pa-text-secondary"))
+        assign_button_icon(self._move_up_button, "up", token("pa-text-secondary"))
+        assign_button_icon(self._move_down_button, "down", token("pa-text-secondary"))
+        # 名单导入（Owner 2026-10-30 移入本页）：次级形态 + 文档图标；
+        # 点击只发请求信号，处理器仍走主窗口的 _import_action（准入/置灰链
+        # 零变化）。
+        self._import_button = QPushButton(text.ACTION_IMPORT_PEOPLE, self)
+        self._import_button.setToolTip(text.PEOPLE_PAGE_IMPORT_TOOLTIP)
+        assign_role(self._import_button, ROLE_SECONDARY)
+        assign_button_icon(self._import_button, "document", token("pa-text-secondary"))
+        self._import_button.clicked.connect(self.import_requested.emit)
+        primary_row.addWidget(self._add_button)
+        primary_row.addWidget(self._import_button)
+        primary_row.addSpacing(_TOOLBAR_GROUP_SPACING)
+        primary_row.addWidget(self._edit_button)
+        primary_row.addWidget(self._move_up_button)
+        primary_row.addWidget(self._move_down_button)
+        primary_row.addStretch()
+        layout.addLayout(primary_row)
+
+        danger_row = QHBoxLayout()
         self._delete_button = QPushButton(text.PEOPLE_PAGE_DELETE_BUTTON, self)
         self._delete_button.clicked.connect(self._on_delete_clicked)
         assign_role(self._delete_button, ROLE_DANGER)
@@ -397,37 +465,13 @@ class PeopleAdminPage(QWidget):
         self._clear_all_button = QPushButton(text.PEOPLE_PAGE_CLEAR_ALL_BUTTON, self)
         self._clear_all_button.clicked.connect(self._on_clear_all_clicked)
         assign_role(self._clear_all_button, ROLE_DANGER)
-        # Fluent 图标（Owner 2026-10-30 裁决：DEC-10=A 按图推翻）——缺失字体
-        # 时优雅降级为纯文字；按钮语义/角色赋值零变化。实底按钮上的图标取
-        # 其文字色（Owner 2026-10-31：灰/红图标在实底上不可辨，全部对齐）。
-        assign_button_icon(self._add_button, "add_friend", token("pa-accent-text"))
-        assign_button_icon(self._edit_button, "edit", token("pa-text-secondary"))
-        assign_button_icon(self._move_up_button, "up", token("pa-text-secondary"))
-        assign_button_icon(self._move_down_button, "down", token("pa-text-secondary"))
+        # 实底按钮上的图标取其文字色（Owner 2026-10-31：红图标在实底上不可辨）。
         assign_button_icon(self._delete_button, "delete", token("pa-danger-text"))
-        # Owner 2026-10-31：「⋯ 更多 ▾」收纳撤除——两个批量危险入口平铺回
-        # 工具栏（图标/角色/处理器/确认对话框链零变化），菜单样式破碎问题
-        # 随之消失。
-        # 名单导入（Owner 2026-10-30 移入本页）：次级形态 + 文档图标；
-        # 点击只发请求信号，处理器仍走主窗口的 _import_action（准入/置灰链
-        # 零变化）。
-        self._import_button = QPushButton(text.ACTION_IMPORT_PEOPLE, self)
-        self._import_button.setToolTip(text.PEOPLE_PAGE_IMPORT_TOOLTIP)
-        assign_role(self._import_button, ROLE_SECONDARY)
-        assign_button_icon(self._import_button, "document", token("pa-text-secondary"))
-        self._import_button.clicked.connect(self.import_requested.emit)
-        toolbar_row.addWidget(self._add_button)
-        toolbar_row.addWidget(self._import_button)
-        toolbar_row.addSpacing(_TOOLBAR_GROUP_SPACING)
-        toolbar_row.addWidget(self._edit_button)
-        toolbar_row.addWidget(self._move_up_button)
-        toolbar_row.addWidget(self._move_down_button)
-        toolbar_row.addSpacing(_TOOLBAR_GROUP_SPACING)
-        toolbar_row.addWidget(self._delete_button)
-        toolbar_row.addWidget(self._delete_batch_button)
-        toolbar_row.addWidget(self._clear_all_button)
-        toolbar_row.addStretch()
-        layout.addLayout(toolbar_row)
+        danger_row.addWidget(self._delete_button)
+        danger_row.addWidget(self._delete_batch_button)
+        danger_row.addWidget(self._clear_all_button)
+        danger_row.addStretch()
+        layout.addLayout(danger_row)
 
         body_row = QHBoxLayout()
         self._table = _ReorderableTable(self)
@@ -462,7 +506,16 @@ class PeopleAdminPage(QWidget):
         self._empty_label.setWordWrap(True)
         layout.addWidget(self._empty_label)
 
-        self._build_clustering_ui(layout)
+    def _on_hint_toggled(self, expanded: bool) -> None:
+        """折叠帮助：展开显示完整 PEOPLE_PAGE_HINT，收起只留首句摘要。"""
+        self._hint_detail.setVisible(expanded)
+        self._hint_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow,
+        )
+
+    def _on_tab_changed(self, _index: int) -> None:
+        """切回名单页时重摆表头全选框（表格隐藏期间的布局变化不触发 resize）。"""
+        self._sync_header_check_geometry()
 
     def _build_stats_panel(self, parent: QWidget) -> QFrame:
         """Build the P4 statistics card（锚点、四数、口径说明；P0-4 N4 卡组化）.
@@ -472,6 +525,10 @@ class PeopleAdminPage(QWidget):
         语义与 ``maxWidth(280)`` 全部保持（决策项 #2 保守值）。
         空态（空名单 / 无 run / 无代际 / 读取失败）以 ``_stats_empty_label``
         呈现并隐藏四数字区；四数字区隐藏时面板本身仍可见（口径说明常驻）。
+        阶段 2（ui/consistency-refinement）：默认展开、可收起——收起只藏
+        锚点/四数/空态内容区（``_stats_content``），标题与展开入口常驻；
+        折叠态由开关自己持有，``refresh`` 不重置（只翻转内容区内部标签的
+        可见性，不触碰 ``_stats_content``）。口径说明在折叠态仍可见。
         """
         card = QFrame(parent)
         style_card(card)
@@ -479,13 +536,28 @@ class PeopleAdminPage(QWidget):
         # 同型参照 overview_page.py 步骤卡（任务书 §4）：卡内边距与行距。
         stats_layout.setContentsMargins(12, 10, 12, 10)
         stats_layout.setSpacing(6)
+        title_row = QHBoxLayout()
         title = QLabel(text.PEOPLE_PAGE_STATS_TITLE, card)
         style_section_title(title)
-        stats_layout.addWidget(title)
-        self._stats_anchor_label = QLabel("", card)
+        title_row.addWidget(title)
+        title_row.addStretch()
+        self._stats_toggle = QToolButton(card)
+        self._stats_toggle.setText(text.PEOPLE_PAGE_STATS_COLLAPSE)  # 默认展开
+        self._stats_toggle.setCheckable(True)
+        self._stats_toggle.setChecked(True)
+        self._stats_toggle.setAutoRaise(True)
+        self._stats_toggle.toggled.connect(self._on_stats_toggled)
+        title_row.addWidget(self._stats_toggle)
+        stats_layout.addLayout(title_row)
+        # 可收起内容区：锚点 + 四数 + 空态（折叠态整体隐藏，标签属性名不变）。
+        self._stats_content = QWidget(card)
+        content_layout = QVBoxLayout(self._stats_content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(6)
+        self._stats_anchor_label = QLabel("", self._stats_content)
         self._stats_anchor_label.setWordWrap(True)
-        stats_layout.addWidget(self._stats_anchor_label)
-        self._stats_values = QWidget(card)
+        content_layout.addWidget(self._stats_anchor_label)
+        self._stats_values = QWidget(self._stats_content)
         values_layout = QVBoxLayout(self._stats_values)
         values_layout.setContentsMargins(0, 0, 0, 0)
         self._stats_photo_label = QLabel("", self._stats_values)
@@ -498,16 +570,24 @@ class PeopleAdminPage(QWidget):
         ):
             style_stat_value(label)
             values_layout.addWidget(label)
-        stats_layout.addWidget(self._stats_values)
-        self._stats_empty_label = QLabel("", card)
+        content_layout.addWidget(self._stats_values)
+        self._stats_empty_label = QLabel("", self._stats_content)
         self._stats_empty_label.setWordWrap(True)
-        stats_layout.addWidget(self._stats_empty_label)
+        content_layout.addWidget(self._stats_empty_label)
+        stats_layout.addWidget(self._stats_content)
         note = QLabel(text.PEOPLE_PAGE_STATS_CALIBER_NOTE, card)
         note.setWordWrap(True)
         stats_layout.addWidget(note)
         stats_layout.addStretch()
         card.setMaximumWidth(280)
         return card
+
+    def _on_stats_toggled(self, expanded: bool) -> None:
+        """统计卡收起/展开：只切换内容区可见性；refresh 不重置本状态。"""
+        self._stats_content.setVisible(expanded)
+        self._stats_toggle.setText(
+            text.PEOPLE_PAGE_STATS_COLLAPSE if expanded else text.PEOPLE_PAGE_STATS_EXPAND,
+        )
 
     # ── Data + rendering ────────────────────────────────────────────────
 

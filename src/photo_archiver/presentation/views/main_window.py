@@ -26,9 +26,9 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QCommandLinkButton,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QLabel,
     QHBoxLayout,
     QListWidget,
@@ -177,6 +177,7 @@ from photo_archiver.presentation.visual_style import (
     assign_label_icon,
     assign_role,
     fluent_icon,
+    style_banner,
     style_card,
     style_empty_state_card,
     style_page_subtitle,
@@ -856,10 +857,12 @@ class MainWindow(QMainWindow):
         deletion leave the primary toolbar and live here; each keeps its
         existing guarded handler and TaskCoordinator admission.
 
-        参考图基线（Owner 2026-10-30 派生）：文字按钮行 → 维护操作卡网格
-        （QSS ``QPushButton#ActionCard``：卡面＝图标＋动作名，描述进
-        tooltip）。四个 QAction 实例与处理器零变化——卡片点击即
-        ``action.trigger()``，置灰/忙碌互斥语义原样生效。
+        阶段 2（§4-C 数据工具分组）：四个维护入口改为 ``QCommandLinkButton``
+        卡（objectName 仍 ``ActionCard``）——卡面＝图标＋动作名＋可见两行
+        描述，分两组：「导出与检查」（导出/重复检测）与「维护操作」（全库
+        重分析/删除人员，组前 danger Banner 提示）。四个 QAction 实例与处理
+        器零变化——卡片点击即 ``action.trigger()``；``action.changed`` 与构
+        造期各同步一次卡片 enabled/tooltip，置灰/忙碌互斥语义原样生效。
         """
         page = QWidget(self)
         layout = QVBoxLayout(page)
@@ -886,33 +889,76 @@ class MainWindow(QMainWindow):
         header_layout.addStretch()
         layout.addWidget(header)
 
-        card_specs = (
-            (self._export_action, "download", text.DATA_TOOLS_EXPORT_DESC),
-            (self._detect_duplicates_action, "view", text.DATA_TOOLS_DUPLICATES_DESC),
-            (self._reanalyze_all_action, "sync", text.DATA_TOOLS_REANALYZE_DESC),
-            (self._delete_person_action, "delete", text.DATA_TOOLS_DELETE_PERSON_DESC),
+        groups: tuple[tuple[str, tuple[tuple[QAction, str, str], ...], str | None], ...] = (
+            (
+                text.DATA_TOOLS_GENERAL_GROUP,
+                (
+                    (self._export_action, "download", text.DATA_TOOLS_EXPORT_DESC),
+                    (self._detect_duplicates_action, "view",
+                     text.DATA_TOOLS_DUPLICATES_DESC),
+                ),
+                None,
+            ),
+            (
+                text.DATA_TOOLS_MAINTENANCE_GROUP,
+                (
+                    (self._reanalyze_all_action, "sync",
+                     text.DATA_TOOLS_REANALYZE_DESC),
+                    (self._delete_person_action, "delete",
+                     text.DATA_TOOLS_DELETE_PERSON_DESC),
+                ),
+                text.DATA_TOOLS_MAINTENANCE_WARNING,
+            ),
         )
-        grid = QGridLayout()
-        grid.setSpacing(12)
-        for position, (action, icon_name, description) in enumerate(card_specs):
-            card = QPushButton(page)
-            card.setObjectName(ACTION_CARD_OBJECT_NAME)
-            card.setIcon(fluent_icon(icon_name, token("pa-accent-fg")))
-            card.setText(action.text())
-            card.setToolTip(
-                text.DATA_TOOLS_CARD_TOOLTIP.format(
-                    description=description, tooltip=action.toolTip(),
+        for group_title, card_specs, warning in groups:
+            if warning is not None:
+                banner = QFrame(page)
+                style_banner(banner, "danger")
+                banner_layout = QVBoxLayout(banner)
+                banner_layout.setContentsMargins(0, 0, 0, 0)
+                warning_label = QLabel(warning, banner)
+                warning_label.setWordWrap(True)
+                banner_layout.addWidget(warning_label)
+                layout.addWidget(banner)
+            group_label = QLabel(group_title, page)
+            bold = group_label.font()
+            bold.setBold(True)
+            group_label.setFont(bold)
+            layout.addWidget(group_label)
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            for action, icon_name, description in card_specs:
+                card = QCommandLinkButton(page)
+                card.setObjectName(ACTION_CARD_OBJECT_NAME)
+                card.setIcon(fluent_icon(icon_name, token("pa-accent-fg")))
+                card.setText(action.text())
+                card.setDescription(description)
+                self._sync_action_card(card, action)
+                action.changed.connect(
+                    lambda card=card, action=action: self._sync_action_card(card, action),
                 )
-                if action.toolTip() else description,
-            )
-            card.clicked.connect(action.trigger)  # type: ignore[arg-type]
-            card.setMinimumHeight(64)
-            grid.addWidget(card, position // 2, position % 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        layout.addLayout(grid)
+                card.clicked.connect(action.trigger)  # type: ignore[arg-type]
+                card.setMinimumHeight(72)
+                row.addWidget(card, 1)
+            layout.addLayout(row)
         layout.addStretch()
         return page
+
+    def _sync_action_card(self, card: QCommandLinkButton, action: QAction) -> None:
+        """Mirror a maintenance QAction's enabled/tooltip onto its card.
+
+        阶段 2 §4-C：忙碌置灰与就绪 tooltip 以 QAction 为单一来源——构造期
+        与 ``action.changed`` 各同步一次（enabled → 卡片置灰，tooltip →
+        描述＋原因）；动作名与描述仍留在卡面可见。
+        """
+        card.setEnabled(action.isEnabled())
+        tooltip = action.toolTip()
+        card.setToolTip(
+            text.DATA_TOOLS_CARD_TOOLTIP.format(
+                description=card.description(), tooltip=tooltip,
+            )
+            if tooltip else card.description(),
+        )
 
     @Slot(int)
     def _on_nav_changed(self, row: int) -> None:

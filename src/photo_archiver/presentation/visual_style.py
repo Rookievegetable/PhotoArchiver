@@ -364,6 +364,14 @@ QPushButton[styleRole="secondary"]:disabled, QToolButton[styleRole="secondary"]:
     border: 1px solid palette(Mid);
     font-weight: 400;
 }
+QToolButton:checked {
+    background-color: ${pa-accent-soft};
+    color: ${pa-accent-fg};
+    border: 1px solid ${pa-accent};
+    border-radius: ${pa-radius-sm};
+    padding: 2px 6px;
+    outline: none;
+}
 QPushButton[styleRole="danger"] {
     background-color: ${pa-danger-fg};
     color: ${pa-danger-text};
@@ -708,6 +716,36 @@ QListWidget#GroupGrid::item:selected {
     border: 1px solid ${pa-accent};
     color: ${pa-text-primary};
     outline: none;
+}
+/* ── 标签页与展开控件：普通/悬停/选中/禁用均显式配色，避免原生白字白底。 ── */
+QTabWidget::pane {
+    background-color: ${pa-bg-window};
+    border: 1px solid ${pa-border};
+    border-radius: ${pa-radius-md};
+}
+QTabBar::tab {
+    background-color: ${pa-bg-surface};
+    color: ${pa-text-primary};
+    border: 1px solid ${pa-border};
+    border-bottom: none;
+    border-top-left-radius: ${pa-radius-sm};
+    border-top-right-radius: ${pa-radius-sm};
+    padding: 6px 14px;
+    margin-right: 2px;
+}
+QTabBar::tab:selected {
+    background-color: ${pa-accent-soft};
+    color: ${pa-accent-fg};
+    border-color: ${pa-accent};
+}
+QTabBar::tab:hover:!selected {
+    background-color: ${pa-card-fill-empty};
+    color: ${pa-text-primary};
+}
+QTabBar::tab:disabled {
+    background-color: palette(Button);
+    color: palette(ButtonText);
+    border-color: palette(Mid);
 }
 /* ── 输入控件族统一（阶段 1 视觉统一）：QLineEdit/QSpinBox/QDoubleSpinBox/
    QDateTimeEdit/QComboBox 单源同观感——surface/border/radius/padding 基线、
