@@ -146,6 +146,10 @@ def build_ui_controllers(
             person_repository=repositories.people,
             photo_repository=repositories.photos,
             executor=worker_executor,
+            # Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：特征数据下拉与
+            # 人员名单下拉迁入数据处理中心——供数来源随迁。
+            list_recognition_runs=services.list_recognition_runs,
+            manage_people=services.manage_people,
         ),
         photo_list=PhotoListController(
             repositories.photos,

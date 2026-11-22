@@ -50,6 +50,8 @@ class DataCenterController(QObject):
         person_repository: PersonRepository | None = None,
         photo_repository: PhotoRepository | None = None,
         executor: QtWorkerExecutor | None = None,
+        list_recognition_runs=None,
+        manage_people=None,
         parent: QObject | None = None,
     ) -> None:
         """Initialize with the read service, export service, and worker executor.
@@ -63,6 +65,13 @@ class DataCenterController(QObject):
                 is simply unavailable).
             executor: QtWorkerExecutor for the export task; ``None`` keeps the
                 controller read-only (minimal test contexts).
+            list_recognition_runs: optional ``ListRecognitionRunsService``——
+                Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：特征数据下拉
+                迁入本页后由控制器统一供数；``None`` 时下拉为空（最小测试
+                上下文）。
+            manage_people: optional ``ManagePeopleService``——人员名单下拉的
+                批次数据源（``roster().batches``，含人数）；``None`` 时下拉
+                仅含「全部名单」。
         """
         super().__init__(parent)
         self._cluster_results = cluster_results
@@ -70,10 +79,41 @@ class DataCenterController(QObject):
         self._person_repository = person_repository
         self._photo_repository = photo_repository
         self._executor = executor
+        self._list_recognition_runs = list_recognition_runs
+        self._manage_people = manage_people
 
     def list_runs(self) -> list[FaceClusterRun]:
         """Return every clustering generation, newest first."""
         return self._cluster_results.list_all_runs()
+
+    def list_recognition_runs(self) -> list:
+        """Return the feature-data runs for the page's run selector.
+
+        Owner 2026-11-22（阶段 2）：聚类卡迁入数据处理中心——特征数据
+        （照片批次）下拉由本控制器供数；服务未注入时返回空列表。
+        """
+        if self._list_recognition_runs is None:
+            return []
+        return list(self._list_recognition_runs.execute())
+
+    def list_roster_batches(self) -> tuple:
+        """Return the import batches (人员名单批次) for the roster selector.
+
+        复用 ``ManagePeopleService.roster()`` 的既有装配（批次 + 人数），
+        与人员页批次筛选同源同格式；服务未注入时返回空元组。
+        """
+        if self._manage_people is None:
+            return ()
+        return tuple(self._manage_people.roster().batches)
+
+    def has_cluster_generations(self, recognition_run_id: UUID | None) -> bool:
+        """Whether the feature run has at least one clustering generation.
+
+        「查看聚类结果」按钮的可用性口径（与迁移前人员页一致）。
+        """
+        if recognition_run_id is None:
+            return False
+        return bool(self._cluster_results.list_cluster_runs(recognition_run_id))
 
     def list_approved_clusters(self, cluster_run_id: UUID) -> list[ApprovedClusterView]:
         """Return the generation's human-confirmed clusters with resolved names.

@@ -1,10 +1,13 @@
-"""DataProcessingPage 测试 — 两级浏览：分组卡 → 组内缩略图墙 → 高清详情.
+"""DataProcessingPage 测试 — 聚类与终审工作台 + 两级浏览.
 
-2.9.16 二轮（Owner 2026-11-04）：进入页面只见分组；点击分组进组内缩略图
-墙；点击缩略图开高清详情。导出语义不变（当前代际全部簇）。
+Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：聚类卡自人员页迁入本页——
+特征数据下拉 + 人员名单口径下拉 + 运行/查看结果/记录清理；簇导出职责并入
+数据工具（本页无导出按钮）。两级浏览语义不变（分组卡 → 组内缩略图墙 →
+高清详情）。
 """
 
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -14,14 +17,10 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
 
 from photo_archiver.application.dtos.cluster_results import (
     ApprovedClusterPhoto,
     ApprovedClusterView,
-)
-from photo_archiver.application.services.cluster_folder_export_service import (
-    FolderExportResult,
 )
 from photo_archiver.domain import Photo, PhotoPath
 from photo_archiver.presentation import ui_text as text
@@ -55,6 +54,9 @@ def controller():
     double = Mock()
     double.list_runs.return_value = []
     double.list_approved_clusters.return_value = []
+    double.list_recognition_runs.return_value = []
+    double.list_roster_batches.return_value = []
+    double.has_cluster_generations.return_value = False
     double.photo_for.side_effect = lambda photo_id: None
     double.photos_for.side_effect = lambda photo_ids: [
         photo
@@ -79,25 +81,22 @@ def page(qtbot, controller, photo_services):
     return widget
 
 
-def test_empty_generation_shows_empty_state_and_disables_export(page, controller):
+def _run_stub(created_at, face_count=10):
+    return Mock(id=uuid4(), created_at=created_at, status="completed",
+                face_count=face_count)
+
+
+# ---- 两级浏览（语义不变） ----
+
+def test_empty_generation_shows_in_page_guidance_without_jump(page, controller):
+    """空代际 → 页内空态引导（无外跳按钮——聚类卡就在本页）。"""
     controller.list_runs.return_value = []
     page.refresh()
 
     assert page._views.currentIndex() == 2  # 全局空态
     assert page._group_list.count() == 0
     assert page._wall_model.rowCount() == 0  # 不展示照片
-    assert not page._export_button.isEnabled()
-    assert page._export_button.text() == text.DATA_CENTER_EXPORT_BUTTON
-    assert page._empty_state.action_button is not None
-
-
-def test_empty_state_action_requests_people_page(page):
-    requested = []
-    page.people_requested.connect(lambda: requested.append(True))
-
-    page._empty_state.action_button.click()
-
-    assert requested == [True]
+    assert page._empty_state.action_button is None
 
 
 def test_initial_view_shows_groups_only_without_any_photos(page, controller):
@@ -113,8 +112,6 @@ def test_initial_view_shows_groups_only_without_any_photos(page, controller):
     assert page._wall_model.rowCount() == 0
     card = page._group_list.item(0)
     assert "簇03" in card.text() and "张三" in card.text() and "2 张照片" in card.text()
-    assert page._export_button.isEnabled()
-    assert page._export_button.text() == text.DATA_CENTER_EXPORT_BUTTON_COUNTED.format(count=3)
 
 
 def test_click_group_opens_thumbnail_wall(page, controller, photo_services):
@@ -205,22 +202,6 @@ def test_photo_double_click_opens_detail_dialog(page, controller, monkeypatch):
     assert fake_dialog.exec.call_count == 1
 
 
-def test_export_gating_and_summary(page, controller, monkeypatch):
-    controller.list_runs.return_value = [Mock(id=uuid4())]
-    controller.list_approved_clusters.return_value = [_cluster(0, "赵六", 1)]
-    page.refresh()
-
-    page.set_busy(True)
-    assert not page._export_button.isEnabled()
-    page.set_busy(False)
-    assert page._export_button.isEnabled()
-
-    box = Mock()
-    monkeypatch.setattr(QMessageBox, "warning", box)
-    page.show_export_summary(FolderExportResult(exported=5, skipped=2, failed=1))
-    assert "成功 5 张" in box.call_args[0][2]
-
-
 def test_run_combo_requery_defaults_to_newest(page, controller):
     newest, older = Mock(id=uuid4()), Mock(id=uuid4())
     controller.list_runs.return_value = [newest, older]  # newest first
@@ -262,19 +243,6 @@ def test_refresh_preserves_existing_generation_selection(page, controller):
     controller.list_approved_clusters.assert_called_with(older.id)
 
 
-def test_zero_photo_cluster_cannot_be_exported_after_busy_release(page, controller):
-    controller.list_runs.return_value = [Mock(id=uuid4())]
-    controller.list_approved_clusters.return_value = [_cluster(1, "甲", 0)]
-    page.refresh()
-    assert not page._export_button.isEnabled()
-
-    page.set_busy(True)
-    page.set_busy(False)
-    page._on_export_clicked()
-
-    assert not page._export_button.isEnabled()
-
-
 def test_read_failure_has_inline_retry_and_recovers(page, controller):
     controller.list_runs.side_effect = RuntimeError("database offline")
 
@@ -282,7 +250,6 @@ def test_read_failure_has_inline_retry_and_recovers(page, controller):
 
     assert page._views.currentIndex() == 3
     assert "database offline" in page._error_state._detail_label.text()
-    assert not page._export_button.isEnabled()
     page.set_busy(True)
     assert not page._error_state.action_button.isEnabled()
     page.set_busy(False)
@@ -313,3 +280,115 @@ def test_group_title_counts_resolved_photos_when_entities_are_missing(page, cont
     assert page._wall_model.rowCount() == 1
     assert "1 张照片" in page._cluster_title.text()
     assert "2 张照片" not in page._cluster_title.text()
+
+
+# ---- 人脸聚类卡（Owner 2026-11-22 迁移主线·阶段 2） ----
+
+def test_feature_run_combo_lists_runs_and_keeps_selection(page, controller):
+    """特征数据下拉：最新在前，标签含状态与脸数；刷新按 id 保持选择。"""
+    newer = _run_stub(datetime(2026, 1, 2, 10, 0), face_count=20)
+    older = _run_stub(datetime(2026, 1, 1, 9, 0), face_count=5)
+    controller.list_recognition_runs.return_value = [newer, older]
+
+    page.refresh_clustering()
+    assert page._cluster_run_combo.count() == 2
+    assert page.selected_recognition_run_id() == newer.id
+    assert "已完成" in page._cluster_run_combo.currentText()
+    assert "20 张脸" in page._cluster_run_combo.currentText()
+
+    page._cluster_run_combo.setCurrentIndex(1)
+    page.refresh_clustering()
+    assert page.selected_recognition_run_id() == older.id
+
+
+def test_roster_combo_lists_all_roster_and_batches(page, controller):
+    """人员名单下拉：「全部名单」(None) + 各导入批次（D10 标签口径）。"""
+    batch = Mock(id=uuid4(), file_name="名单A.xlsx",
+                 created_at=datetime(2026, 1, 1, 8, 0), status="confirmed")
+    controller.list_roster_batches.return_value = [
+        SimpleNamespace(batch=batch, person_count=7),
+    ]
+
+    page.refresh_clustering()
+    assert page._roster_combo.count() == 2
+    assert page._roster_combo.itemText(0) == text.DATA_CENTER_ROSTER_ALL
+    assert page.selected_roster_batch_id() is None  # 默认全部名单
+    page._roster_combo.setCurrentIndex(1)
+    assert page.selected_roster_batch_id() == batch.id
+    assert "名单A.xlsx" in page._roster_combo.itemText(1)
+    assert "7 人" in page._roster_combo.itemText(1)
+
+    # 批次消失（删除后重读）→ 回落「全部名单」。
+    controller.list_roster_batches.return_value = []
+    page.refresh_clustering()
+    assert page.selected_roster_batch_id() is None
+
+
+def test_clustering_card_availability_follows_selection_and_busy(page, controller):
+    """运行键＝有特征数据且不忙；查看结果键＝有代际（迁移前语义：不受
+    忙碌门控——对话框非独占）；删除键＝有运行且服务注入且不忙。"""
+    controller.list_recognition_runs.return_value = [_run_stub(datetime(2026, 1, 1))]
+
+    page.refresh_clustering()
+    assert page._cluster_run_button.isEnabled()
+    assert not page._cluster_results_button.isEnabled()  # 无代际
+    assert not page._delete_run_record_button.isEnabled()  # 服务未注入
+
+    controller.has_cluster_generations.return_value = True
+    page.refresh_clustering()
+    assert page._cluster_results_button.isEnabled()
+
+    page.set_busy(True)
+    assert not page._cluster_run_button.isEnabled()
+    assert page._cluster_results_button.isEnabled()  # 查看不受忙碌门控
+    page.set_busy(False)
+    assert page._cluster_run_button.isEnabled()
+
+
+def test_no_feature_runs_disables_run_button_with_hint(page, controller):
+    page.refresh_clustering()
+
+    assert not page._cluster_run_button.isEnabled()
+    assert text.CLUSTER_PAGE_NO_RUNS in page._cluster_hint.text()
+
+
+def test_signals_reach_window(page):
+    """页面只发请求信号——窗口槽接线契约（运行/查看结果/记录变更）。"""
+    received = {"run": 0, "results": 0, "records": 0}
+    page.cluster_run_requested.connect(lambda: received.__setitem__("run", 1))
+    page.cluster_results_requested.connect(lambda: received.__setitem__("results", 1))
+    page.run_records_changed.connect(lambda: received.__setitem__("records", 1))
+
+    # 禁用按钮不派发 clicked——先置可用再点（信号语义本身由窗口层准入）。
+    page._cluster_run_button.setEnabled(True)
+    page._cluster_run_button.click()
+    page._cluster_results_button.setEnabled(True)
+    page._cluster_results_button.click()
+    page.run_records_changed.emit()
+
+    assert received == {"run": 1, "results": 1, "records": 1}
+
+
+def test_delete_run_record_dialog_flow(qtbot, controller, monkeypatch):
+    """记录清理：弹窗确认 → 页面重读 + run_records_changed + 摘要可读。"""
+    controller.list_recognition_runs.return_value = [_run_stub(datetime(2026, 1, 1))]
+    service = Mock()
+    widget = DataProcessingPage(controller, None, delete_run_record=service)
+    qtbot.addWidget(widget)
+    fake_dialog = SimpleNamespace(exec=lambda: 1, last_message=lambda: "已删除运行记录")
+    monkeypatch.setattr(
+        "photo_archiver.presentation.views.data_processing_page.RunRecordDeletionDialog",
+        lambda *a, **k: fake_dialog,
+    )
+    received = []
+    widget.run_records_changed.connect(lambda: received.append(True))
+
+    widget._delete_run_record_button.click()
+
+    assert received == [True]
+    assert widget.last_deletion_message() == "已删除运行记录"
+
+
+def test_delete_run_record_no_service_disabled(page):
+    """服务未注入 → 删除键禁用（最小测试上下文不静默无响应）。"""
+    assert not page._delete_run_record_button.isEnabled()

@@ -1,22 +1,31 @@
-"""数据处理中心常驻页（2026-11-03，替代原审核中心页）.
+"""数据处理中心常驻页——聚类与终审工作台（Owner 2026-11-22 迁移主线）.
 
-Owner 裁决与演进：审核队列整体移除（批量确认已覆盖其职责）；已人工终审
-通过（最新决策行 status=confirmed）的簇承载"数据出口"职责。展示形式
-2.9.16 二轮裁决（Owner 2026-11-04）：**两级浏览**——进入页面只见分组
-（文件夹卡片墙），点击分组进入组内照片缩略图墙，点击缩略图看高清详情
-（复用照片库 PhotoWall 管线：PhotoListModel + PhotoThumbnailDelegate +
-PhotoDetailDialog）。导出＝按簇复制到所选目录（照片复制不移动、重名跳过），
-始终作用于当前代际全部簇。
+演进：审核中心退役（2.9.16）→ 已终审簇两级浏览 → Owner 2026-11-22 裁决
+（聚类与终审迁移主线）：**聚类与终审功能自人员与分组页迁入本页**——页面
+成为聚类工作台：人脸聚类卡（特征数据选择 + 人员名单口径选择 + 运行/查看
+结果/记录清理）+ 聚类结果两级浏览（分组卡片墙 → 组内缩略图墙 → 高清详情，
+复用照片库 PhotoWall 管线）。簇导出职责并入「数据工具 · 导出数据」（同一条
+DataCenterController/Worker 管线），本页不再持有导出按钮。
+
+匹配语义（Owner 2026-11-22 裁决）：执行人脸聚类时按本页所选**人员名单**
+（全部名单或指定导入批次）与所选特征数据（照片批次）生成配对建议——名单
+口径随聚类命令进入代际参数快照，正式归属仍须人工终审确认。
 
 布局契约::
 
     [📁 图标] 数据处理中心
              副标题（簇数/照片数统计）
-    [聚类代际 ▾]                      [导出全部簇（N 张）]
+    ┌ 人脸聚类卡 ──────────────────────────────────────────┐
+    │ 特征数据 [▾]  人员名单 [▾]                           │
+    │              [▶运行人脸聚类] [查看聚类结果] [删除该运行记录…] │
+    │ 提示语（匹配口径说明）                                │
+    └──────────────────────────────────────────────────────┘
+    [聚类代际 ▾]  [刷新]
     QStackedWidget:
       0 分组视图：QListWidget#GroupGrid 文件夹卡片（图标+簇NN 人名+N 张）
       1 照片视图：[‹ 返回分组] [组名 · N 张] + QListView#PhotoWall 缩略图墙
-      2 空态卡片：尚无已终审簇 → 引导去人员与分组
+      2 空态卡片：尚无可展示的簇 → 页内引导（运行聚类/终审）
+      3 读取失败/重试
 """
 
 from uuid import UUID
@@ -25,12 +34,12 @@ from loguru import logger
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QListView,
-    QMessageBox,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -39,9 +48,6 @@ from PySide6.QtWidgets import (
 
 from photo_archiver.application.dtos.cluster_results import (
     ApprovedClusterView,
-)
-from photo_archiver.application.services.cluster_folder_export_service import (
-    FolderExportResult,
 )
 from photo_archiver.domain import Photo
 from photo_archiver.presentation import visual_style
@@ -52,28 +58,33 @@ from photo_archiver.presentation.controllers.photo_list_controller import (
     PhotoListController,
 )
 from photo_archiver.presentation.ui_text import (
+    CLUSTER_PAGE_GROUP,
+    CLUSTER_PAGE_HINT,
+    CLUSTER_PAGE_NO_RUNS,
+    CLUSTER_PAGE_RESULTS_BUTTON,
+    CLUSTER_PAGE_RUN_BUTTON,
     CLUSTER_PAGE_RUN_ENTRY,
+    CLUSTER_PAGE_RUN_LABEL,
     DATA_CENTER_BACK_BUTTON,
     DATA_CENTER_CLUSTER_EMPTY,
     DATA_CENTER_CLUSTER_NAME,
     DATA_CENTER_CLUSTER_NAME_UNNAMED,
     DATA_CENTER_CLUSTER_PHOTOS,
-    DATA_CENTER_EMPTY_ACTION,
     DATA_CENTER_EMPTY_DETAIL,
     DATA_CENTER_EMPTY_TITLE,
     DATA_CENTER_ERROR_DETAIL,
     DATA_CENTER_ERROR_TITLE,
-    DATA_CENTER_EXPORT_BUTTON,
-    DATA_CENTER_EXPORT_BUTTON_COUNTED,
-    DATA_CENTER_EXPORT_SUMMARY,
-    DATA_CENTER_EXPORT_SUMMARY_TITLE,
     DATA_CENTER_REFRESH_BUTTON,
     DATA_CENTER_RETRY_BUTTON,
+    DATA_CENTER_ROSTER_ALL,
+    DATA_CENTER_ROSTER_LABEL,
     DATA_CENTER_RUN_LABEL,
     DATA_CENTER_RUN_NONE,
     DATA_CENTER_SUBTITLE,
     DATA_CENTER_TITLE,
+    PEOPLE_PAGE_DELETE_RUN_RECORD_BUTTON,
     cluster_run_status_label,
+    import_batch_entry_label,
 )
 from photo_archiver.presentation.views.empty_state import EmptyState
 from photo_archiver.presentation.views.photo_list_delegate import (
@@ -85,14 +96,21 @@ from photo_archiver.presentation.views.photo_list_model import (
     THUMBNAIL_ROLE,
     PhotoListModel,
 )
+from photo_archiver.presentation.views.run_deletion_dialog import (
+    RunRecordDeletionDialog,
+)
 from photo_archiver.presentation.visual_style import (
+    ROLE_DANGER,
+    ROLE_PRIMARY,
     ROLE_SECONDARY,
-    ROLE_SUCCESS,
+    assign_button_icon,
     assign_label_icon,
     assign_role,
+    style_card,
     style_empty_state_card,
     style_page_subtitle,
     style_page_title,
+    style_section_title,
     token,
 )
 
@@ -105,36 +123,50 @@ _WALL_CELL = QSize(184, 202)
 
 
 class DataProcessingPage(QWidget):
-    """Two-level browser of human-confirmed clusters with per-cluster export."""
+    """Face-clustering workbench: run card + two-level results browser."""
 
-    #: 用户点击导出按钮且当前代际存在已终审簇（窗口槽负责目录选择与提交）。
-    export_requested = Signal()
-    people_requested = Signal()
+    #: 用户点击「运行人脸聚类」——窗口负责范围弹窗与任务管线准入。
+    cluster_run_requested = Signal()
+    #: 用户点击「查看聚类结果」——窗口负责打开配对终审对话框。
+    cluster_results_requested = Signal()
+    #: 运行记录删除终态——窗口联动刷新其余页面（特征数据下拉/名单标记）。
+    run_records_changed = Signal()
 
     def __init__(
         self,
         controller: DataCenterController,
         photo_list_controller: PhotoListController | None = None,
+        *,
+        delete_run_record=None,
         parent: QWidget | None = None,
     ) -> None:
-        """Initialize the page with its read/export controller.
+        """Initialize the page with its controller and clustering services.
 
         Args:
-            controller: approved-cluster reads + folder-export submission.
+            controller: reads（特征数据/名单批次/代际/簇）+ 簇导出提交（供
+                数据工具导出弹窗共用）。
             photo_list_controller: shared PhotoListController（缩略图管线复用
                 ——``thumbnail_loaded`` 信号与 ``status_badges``/``load_thumbnail``
                 能力）；``None`` 时缩略图/角标静默缺席（最小测试上下文），
                 墙面退化为文件名列表，绝不因缺源而不可用。
+            delete_run_record: 运行级记录清理服务（迁移自人员页聚类卡）；
+                ``None`` 时「删除该运行记录…」置灰（最小测试上下文）。
+            parent: Optional parent widget.
         """
         super().__init__(parent)
         self._controller = controller
         self._photo_services = photo_list_controller
+        self._delete_run_record = delete_run_record
         self._clusters: list[ApprovedClusterView] = []
         self._current_cluster: ApprovedClusterView | None = None
         self._photos_by_id: dict[UUID, Photo] = {}
         self._busy = False
+        self._last_deletion_message = ""
         self._wall_model = PhotoListModel(parent=self)
         self._build_ui()
+        # 构建期即初始化聚类卡下拉与可用性（空态提示/按钮禁用不依赖首次
+        # 进入页面的 refresh；读取失败经 _show_error 降级，不阻断构建）。
+        self.refresh_clustering()
         if self._photo_services is not None:
             # 缩略图管线：后台加载完成后仅刷新本墙面的对应格（photo_id 寻址，
             # 与主窗口照片墙的多连接共存安全）。
@@ -145,7 +177,7 @@ class DataProcessingPage(QWidget):
     # ---- UI construction ----
 
     def _build_ui(self) -> None:
-        """Lay out the header, generation/export toolbar, and two-level views."""
+        """Lay out the header, clustering card, generation toolbar, and views."""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(12)
@@ -171,6 +203,8 @@ class DataProcessingPage(QWidget):
         header_layout.addStretch()
         layout.addWidget(header)
 
+        layout.addWidget(self._build_clustering_card())
+
         toolbar = QWidget(self)
         toolbar_layout = QHBoxLayout(toolbar)
         toolbar_layout.setContentsMargins(0, 0, 0, 0)
@@ -185,11 +219,6 @@ class DataProcessingPage(QWidget):
         self._refresh_button.clicked.connect(self.refresh)
         assign_role(self._refresh_button, ROLE_SECONDARY)
         toolbar_layout.addWidget(self._refresh_button)
-        self._export_button = QPushButton(DATA_CENTER_EXPORT_BUTTON, toolbar)
-        self._export_button.clicked.connect(self._on_export_clicked)
-        assign_role(self._export_button, ROLE_SUCCESS)
-        self._export_button.setEnabled(False)
-        toolbar_layout.addWidget(self._export_button)
         layout.addWidget(toolbar)
 
         self._views = QStackedWidget(self)
@@ -198,6 +227,77 @@ class DataProcessingPage(QWidget):
         self._views.addWidget(self._build_empty_view())  # index 2: 全局空态
         self._views.addWidget(self._build_error_view())  # index 3: 读取失败/重试
         layout.addWidget(self._views, 1)
+
+    def _build_clustering_card(self) -> QWidget:
+        """Build the clustering run card（迁移自人员页，新增名单口径选择）.
+
+        页面只发请求信号——运行/结果对话框由主窗口按既有任务管线处理；
+        「删除该运行记录…」保留页内弹窗语义（迁移前人员页同款）。
+        """
+        card = QFrame(self)
+        style_card(card)
+        card_layout = QVBoxLayout(card)
+        group_title = QLabel(CLUSTER_PAGE_GROUP, card)
+        style_section_title(group_title)
+        card_layout.addWidget(group_title)
+
+        # 两行布局（1200px 窗口宽度约束：单行「双下拉+三按钮」会把窗口最小
+        # 宽度顶破 1200px，实测 1252px）——第一行＝选择器，第二行＝动作。
+        selector_row = QHBoxLayout()
+        selector_row.addWidget(QLabel(CLUSTER_PAGE_RUN_LABEL, card))
+        self._cluster_run_combo = QComboBox(card)
+        self._cluster_run_combo.setMinimumWidth(280)
+        # 切换特征数据 → 查看结果/删除记录可用性随锚点变化。
+        self._cluster_run_combo.currentIndexChanged.connect(
+            self._on_cluster_selection_changed,
+        )
+        selector_row.addWidget(self._cluster_run_combo)
+        selector_row.addSpacing(16)
+        selector_row.addWidget(QLabel(DATA_CENTER_ROSTER_LABEL, card))
+        self._roster_combo = QComboBox(card)
+        self._roster_combo.setMinimumWidth(220)
+        # 名单口径仅随聚类命令进快照，不联动已渲染内容（与人员页批次筛选
+        # 不联动统计的既有口径一致）。
+        selector_row.addWidget(self._roster_combo)
+        selector_row.addStretch()
+        card_layout.addLayout(selector_row)
+
+        action_row = QHBoxLayout()
+        self._cluster_run_button = QPushButton(CLUSTER_PAGE_RUN_BUTTON, card)
+        self._cluster_run_button.clicked.connect(self.cluster_run_requested.emit)
+        assign_role(self._cluster_run_button, ROLE_PRIMARY)
+        assign_button_icon(self._cluster_run_button, "play", token("pa-accent-text"))
+        action_row.addWidget(self._cluster_run_button)
+        self._cluster_results_button = QPushButton(CLUSTER_PAGE_RESULTS_BUTTON, card)
+        self._cluster_results_button.clicked.connect(
+            self.cluster_results_requested.emit,
+        )
+        assign_role(self._cluster_results_button, ROLE_SECONDARY)
+        assign_button_icon(
+            self._cluster_results_button, "view", token("pa-text-secondary"),
+        )
+        action_row.addWidget(self._cluster_results_button)
+        self._delete_run_record_button = QPushButton(
+            PEOPLE_PAGE_DELETE_RUN_RECORD_BUTTON, card,
+        )
+        self._delete_run_record_button.clicked.connect(
+            self._on_delete_run_record_clicked,
+        )
+        assign_role(self._delete_run_record_button, ROLE_DANGER)
+        assign_button_icon(
+            self._delete_run_record_button, "delete", token("pa-danger-text"),
+        )
+        action_row.addWidget(self._delete_run_record_button)
+        action_row.addStretch()
+        card_layout.addLayout(action_row)
+
+        hint = QLabel(CLUSTER_PAGE_HINT, card)
+        hint.setWordWrap(True)
+        card_layout.addWidget(hint)
+        self._cluster_hint = QLabel("", card)
+        self._cluster_hint.setWordWrap(True)
+        card_layout.addWidget(self._cluster_hint)
+        return card
 
     def _build_groups_view(self) -> QWidget:
         """Build the folder-card grid（进入页面默认视图，只展示分组）."""
@@ -262,15 +362,13 @@ class DataProcessingPage(QWidget):
         return page
 
     def _build_empty_view(self) -> QWidget:
-        """Build the generation-empty state with a clear recovery action."""
+        """Build the empty state with in-page guidance（不再外跳人员页）."""
         self._empty_state = EmptyState(
             DATA_CENTER_EMPTY_TITLE,
             DATA_CENTER_EMPTY_DETAIL,
-            icon_name="people",
-            action_text=DATA_CENTER_EMPTY_ACTION,
+            icon_name="folder",
             parent=self,
         )
-        self._empty_state.action_requested.connect(self.people_requested.emit)
         return self._empty_state
 
     def _build_error_view(self) -> QWidget:
@@ -290,7 +388,6 @@ class DataProcessingPage(QWidget):
         self._group_list.clear()
         self._wall_model.load_photos([])
         self._subtitle.setText(DATA_CENTER_SUBTITLE.format(cluster_count=0, photo_count=0))
-        self._export_button.setEnabled(False)
         self._error_state.set_detail(
             DATA_CENTER_ERROR_DETAIL.format(detail=str(error) or type(error).__name__),
         )
@@ -299,39 +396,142 @@ class DataProcessingPage(QWidget):
     # ---- Public protocol (window wiring) ----
 
     def refresh(self) -> None:
-        """Reload generations and clusters while preserving a valid selection."""
+        """Reload combos, generations and clusters while keeping selections."""
         try:
             self._reload_runs()
             self._reload_clusters()
+            self.refresh_clustering()
         except Exception as error:  # noqa: BLE001 - UI read boundary with retry
             self._show_error(error)
 
     def set_busy(self, busy: bool) -> None:
-        """Gray the export entry while any window task runs（窗口任务联动）."""
+        """Gray the card and toolbar entries while any window task runs."""
         self._busy = busy
         self._refresh_button.setEnabled(not busy)
         if self._error_state.action_button is not None:
             self._error_state.action_button.setEnabled(not busy)
-        self._export_button.setEnabled(
-            not busy and self._total_photo_count() > 0,
+        self._render_cluster_availability()
+
+    # ---- Clustering card（迁移自人员页） ----
+
+    def refresh_clustering(self) -> None:
+        """Reload the feature-run and roster selectors plus availability.
+
+        选择按 id 锚定（刷新后保持合理当前选择）；无运行时按钮禁用并给出
+        明确空态文案。扫描/聚类终态与进入页面时均须重读（运行下拉停在构建
+        期空态的既有教训）。
+        """
+        self._refresh_run_combo()
+        self._refresh_roster_combo()
+        self._render_cluster_availability()
+
+    def selected_recognition_run_id(self) -> UUID | None:
+        """Return the recognition run id behind the feature-data selector."""
+        data = self._cluster_run_combo.currentData()
+        return data if isinstance(data, UUID) else None
+
+    def selected_roster_batch_id(self) -> UUID | None:
+        """Return the selected roster scope（人员名单口径）.
+
+        「全部名单」返回 ``None``＝全库名单（建议生成回退全库口径）；
+        指定导入批次返回其 id（建议生成的人员轴收窄到该批次）。
+        """
+        data = self._roster_combo.currentData()
+        return data if isinstance(data, UUID) else None
+
+    def last_deletion_message(self) -> str:
+        """Return the last successful run-record deletion message (window status)."""
+        return self._last_deletion_message
+
+    def _refresh_run_combo(self) -> None:
+        """Refill the feature-data selector, preserving the current run id."""
+        selected = self.selected_recognition_run_id()
+        self._cluster_run_combo.blockSignals(True)
+        self._cluster_run_combo.clear()
+        for run in self._controller.list_recognition_runs():
+            self._cluster_run_combo.addItem(
+                CLUSTER_PAGE_RUN_ENTRY.format(
+                    created_at=run.created_at.strftime("%Y-%m-%d %H:%M")
+                    if run.created_at is not None else "—",
+                    status=cluster_run_status_label(run.status),
+                    faces=run.face_count,
+                ),
+                run.id,
+            )
+        self._cluster_run_combo.blockSignals(False)
+        if selected is not None:
+            # findData 对值相等但非同一实例的 UUID 不可靠（QVariant 比较），
+            # 用值扫描保持刷新后的当前选择（人员页同教训）。
+            for index in range(self._cluster_run_combo.count()):
+                if self._cluster_run_combo.itemData(index) == selected:
+                    self._cluster_run_combo.setCurrentIndex(index)
+                    break
+
+    def _refresh_roster_combo(self) -> None:
+        """Refill the roster selector（全部名单 + 各导入批次），保留当前选择."""
+        selected = self.selected_roster_batch_id()
+        self._roster_combo.blockSignals(True)
+        self._roster_combo.clear()
+        self._roster_combo.addItem(DATA_CENTER_ROSTER_ALL, None)
+        for summary in self._controller.list_roster_batches():
+            # 与人员页批次筛选同源同格式（D10：同名批次须带时间与状态区分）。
+            self._roster_combo.addItem(
+                import_batch_entry_label(
+                    summary.batch.file_name,
+                    summary.batch.created_at,
+                    summary.batch.status,
+                    summary.person_count,
+                ),
+                summary.batch.id,
+            )
+        self._roster_combo.blockSignals(False)
+        restore = 0  # 批次已消失（被删除）→ 回落「全部名单」
+        if selected is not None:
+            for index in range(self._roster_combo.count()):
+                if self._roster_combo.itemData(index) == selected:
+                    restore = index
+                    break
+        self._roster_combo.setCurrentIndex(restore)
+
+    def _render_cluster_availability(self) -> None:
+        """Enable run on a selected feature run; results need a generation."""
+        run_id = self.selected_recognition_run_id()
+        has_results = self._controller.has_cluster_generations(run_id)
+        self._cluster_run_button.setEnabled(not self._busy and run_id is not None)
+        self._cluster_results_button.setEnabled(has_results)
+        # 记录清理入口：无选中运行 / 服务未注入时禁用（不静默无响应）。
+        self._delete_run_record_button.setEnabled(
+            not self._busy and run_id is not None and self._delete_run_record is not None
+        )
+        self._cluster_hint.setText(
+            "" if run_id is not None else CLUSTER_PAGE_NO_RUNS
         )
 
-    @property
-    def current_clusters(self) -> list[ApprovedClusterView]:
-        """Expose the displayed clusters for the window's export flow."""
-        return list(self._clusters)
+    def _selected_run_label(self) -> str:
+        """Return the selected run's readable label（删除对话框披露用）."""
+        index = self._cluster_run_combo.currentIndex()
+        if index < 0:
+            return "—"
+        return self._cluster_run_combo.itemText(index)
 
-    def show_export_summary(self, result: FolderExportResult) -> None:
-        """Report one finished export run with an honest result severity."""
-        message = DATA_CENTER_EXPORT_SUMMARY.format(
-            exported=result.exported,
-            skipped=result.skipped,
-            failed=result.failed,
-        ) + "".join(f"\n· {error}" for error in result.errors[:5]) + (
-            "…" if len(result.errors) > 5 else ""
+    def _on_cluster_selection_changed(self, _index: int) -> None:
+        """Feature-run selection changed → availability refresh（锚点变化）."""
+        self._render_cluster_availability()
+
+    def _on_delete_run_record_clicked(self) -> None:
+        """删除该识别运行的残留记录（迁移自人员页，弹窗语义不变）."""
+        run_id = self.selected_recognition_run_id()
+        if self._busy or run_id is None or self._delete_run_record is None:
+            return
+        dialog = RunRecordDeletionDialog(
+            self._delete_run_record, run_id, self._selected_run_label(), parent=self,
         )
-        report = QMessageBox.warning if result.failed or result.errors else QMessageBox.information
-        report(self, DATA_CENTER_EXPORT_SUMMARY_TITLE, message)
+        if not dialog.exec():
+            return
+        logger.info("Data processing page deleted one recognition run's residual record")
+        self._last_deletion_message = dialog.last_message()
+        self.refresh()
+        self.run_records_changed.emit()
 
     # ---- Internals: generation / cluster loading ----
 
@@ -376,15 +576,11 @@ class DataProcessingPage(QWidget):
             self._clusters = self._controller.list_approved_clusters(run_id)
         self._rebuild_group_cards()
 
-    def _total_photo_count(self) -> int:
-        """Return the exportable photo total used by every enabled-state path."""
-        return sum(cluster.photo_count for cluster in self._clusters)
-
     def _rebuild_group_cards(self) -> None:
         """Render one folder card per approved cluster（不展示照片）."""
         self._group_list.clear()
         has_content = bool(self._clusters)
-        total_photos = self._total_photo_count()
+        total_photos = sum(cluster.photo_count for cluster in self._clusters)
         for row, cluster in enumerate(self._clusters):
             item = QListWidgetItem(
                 visual_style.fluent_icon("folder"),
@@ -397,10 +593,6 @@ class DataProcessingPage(QWidget):
         self._subtitle.setText(DATA_CENTER_SUBTITLE.format(
             cluster_count=len(self._clusters), photo_count=total_photos,
         ))
-        self._export_button.setEnabled(
-            not self._busy and bool(self._clusters) and total_photos > 0,
-        )
-        self._export_button.setText(self._export_button_text(total_photos))
         self._views.setCurrentIndex(2 if not has_content else 0)
 
     @staticmethod
@@ -428,13 +620,6 @@ class DataProcessingPage(QWidget):
         )
         count = cluster.photo_count if resolved_count is None else resolved_count
         return f"{name} · {DATA_CENTER_CLUSTER_PHOTOS.format(count=count)}"
-
-    @staticmethod
-    def _export_button_text(photo_count: int) -> str:
-        """Return the export button label (plain when there is nothing to count)."""
-        if photo_count <= 0:
-            return DATA_CENTER_EXPORT_BUTTON
-        return DATA_CENTER_EXPORT_BUTTON_COUNTED.format(count=photo_count)
 
     # ---- Internals: two-level navigation ----
 
@@ -505,9 +690,3 @@ class DataProcessingPage(QWidget):
             self._reload_clusters()
         except Exception as error:  # noqa: BLE001 - UI read boundary with retry
             self._show_error(error)
-
-    def _on_export_clicked(self) -> None:
-        """Emit the export request when the current generation has clusters."""
-        if self._busy or self._total_photo_count() <= 0:
-            return
-        self.export_requested.emit()

@@ -560,19 +560,23 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(self._overview_page)  # index 0: 概览
         self._pages.addWidget(self._build_photo_library_page())  # index 1: 照片库
         self._pages.addWidget(self._build_people_page())  # index 2: 人员与分组
-        # 2.9.16（Owner 2026-11-03 裁决）：审核中心退役（审批队列整体移除），
-        # 页面更换为数据处理中心——已终审簇两级浏览（分组卡→组内缩略图墙）
-        # + 按簇导出；缩略图管线复用照片库 PhotoListController。
+        # 2.9.16（Owner 2026-11-03 裁决）：审核中心退役；Owner 2026-11-22
+        # （聚类与终审迁移主线）：本页升级为聚类与终审工作台——人脸聚类卡
+        # （特征数据+人员名单选择）+ 聚类结果两级浏览；簇导出并入数据工具。
         self._data_processing_page = DataProcessingPage(
             self._data_center_controller,
             self._photo_list_controller,
-            self,
+            delete_run_record=self._context.services.delete_run_record,
+            parent=self,
         )
-        self._data_processing_page.export_requested.connect(
-            self._on_data_export_clicked,
+        self._data_processing_page.cluster_run_requested.connect(
+            self._on_cluster_run_clicked,
         )
-        self._data_processing_page.people_requested.connect(
-            self._show_cluster_review,
+        self._data_processing_page.cluster_results_requested.connect(
+            self._on_cluster_results_clicked,
+        )
+        self._data_processing_page.run_records_changed.connect(
+            self._on_run_records_changed,
         )
         self._pages.addWidget(self._data_processing_page)  # index 3: 数据处理中心
         self._pages.addWidget(self._build_data_tools_page())  # index 4: 数据工具
@@ -824,24 +828,22 @@ class MainWindow(QMainWindow):
         ``people_changed`` so the window refreshes the person filter axis and
         the readiness snapshot. The page only calls Application services
         (DEP-010); business rules stay in ``ManagePeopleService``.
+
+        Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：聚类卡迁往数据处理
+        中心——本页回归纯名单管理，特征数据/聚类结果/记录清理三服务不再
+        注入（聚类入口信号随迁）。
         """
         page = PeopleAdminPage(
             self._context.services.manage_people,
             self._context.services.list_persons,
             self._context.services.delete_person,
-            self._context.services.list_recognition_runs,
-            self._context.services.cluster_results,
             self._context.services.roster_cluster_stats,
-            delete_run_record=self._context.services.delete_run_record,
             parent=self,
         )
         page.people_changed.connect(self._on_people_changed)
         # Owner 2026-10-30：名单导入入口移入本页——请求经既有 _import_action
         # 触发（任务准入/忙碌置灰/文件选择链零变化）。
         page.import_requested.connect(self._import_action.trigger)
-        # D-4 聚类入口：页面发请求信号，主窗口经 TaskCoordinator 统一准入。
-        page.cluster_run_requested.connect(self._on_cluster_run_clicked)
-        page.cluster_results_requested.connect(self._on_cluster_results_clicked)
         self._people_admin_page = page
         return page
 
@@ -1025,10 +1027,13 @@ class MainWindow(QMainWindow):
             self._nav_list.setCurrentRow(row)
         self._apply_nav_icons(row)
 
-    def _show_cluster_review(self) -> None:
-        """Navigate directly to the clustering/review tab, not only the roster."""
-        self._nav_list.setCurrentRow(1)
-        self._people_admin_page.show_clustering()
+    def _show_data_processing(self) -> None:
+        """Navigate to the data-processing center（聚类与终审所在页）.
+
+        Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：终审动作自人员页
+        迁往数据处理中心——概览/工作区「review」下一步改跳本页（导航行 3）。
+        """
+        self._nav_list.setCurrentRow(3)
 
     @Slot(str)
     def _on_overview_primary(self, action_id: str) -> None:
@@ -1037,7 +1042,7 @@ class MainWindow(QMainWindow):
             return
         handlers = {
             "import": self._on_import_clicked, "scan": self._on_scan_clicked,
-            "review": self._show_cluster_review,
+            "review": self._show_data_processing,
             "settings": self._on_settings_clicked,
             "model": self._on_model_help_clicked,
             "archive": self._on_archive_clicked,
@@ -1102,7 +1107,7 @@ class MainWindow(QMainWindow):
             return
         handlers = {
             "import": self._on_import_clicked, "scan": self._on_scan_clicked,
-            "review": self._show_cluster_review,
+            "review": self._show_data_processing,
             "settings": self._on_settings_clicked,
             "model": self._on_model_help_clicked,
             "archive": self._on_archive_clicked,
@@ -1374,15 +1379,19 @@ class MainWindow(QMainWindow):
                 with QSignalBlocker(self._filter_bar):
                     self._refresh_filter_persons()
             self._refresh_photo_list()
-            if task_name == "face_clustering":
-                # 2.9.16：聚类终态改变已终审簇集合——数据处理中心若在展示
-                # 旧代际需重读（与聚类卡终态刷新同教训，98ddc46）。
-                self._data_processing_page.refresh()
-            if task_name in ("scan_photos", "run_recognition", "face_clustering"):
+            if task_name in ("scan_photos", "run_recognition"):
                 # 追加轮 25（Owner 实机：扫描完成后特征数据下拉仍空、聚类键
                 # 灰）：扫描即识别（scan_photos）会创建识别运行——聚类卡的
                 # 运行下拉与可用性必须随任务终态重读，否则停在构建期空态。
-                self._people_admin_page.refresh_recognition_state()
+                # Owner 2026-11-22（迁移主线·阶段 2）：聚类卡在数据处理中心，
+                # 特征数据下拉随迁；名单页标记/统计按全库最新代际重读。
+                self._data_processing_page.refresh_clustering()
+                self._people_admin_page.refresh_match_state()
+            if task_name == "face_clustering":
+                # 2.9.16：聚类终态改变簇集合——数据处理中心重读（含特征数据
+                # 下拉与代际/簇，refresh 内已覆盖；与 98ddc46 同教训）。
+                self._data_processing_page.refresh()
+                self._people_admin_page.refresh_match_state()
             self._refresh_workspace_state()
         except Exception:  # noqa: BLE001 - terminal feedback must survive read failures
             logger.exception("Unable to refresh task results for {}", task_name)
@@ -1406,9 +1415,22 @@ class MainWindow(QMainWindow):
         if event.task_name == "export_clusters" and isinstance(
             event.result, FolderExportResult,
         ):
-            # 2.9.16：数据处理中心导出终态——页面弹摘要（成功/跳过/失败）。
-            self._data_processing_page.show_export_summary(event.result)
+            # 簇导出终态——窗口弹摘要（Owner 2026-11-22：导出职责并入数据
+            # 工具，摘要呈现随迁至窗口层）。
+            self._show_export_summary(event.result)
         self._refresh_task_results(event.task_name)
+
+    def _show_export_summary(self, result: FolderExportResult) -> None:
+        """Report one finished cluster export with an honest result severity."""
+        message = text.DATA_CENTER_EXPORT_SUMMARY.format(
+            exported=result.exported,
+            skipped=result.skipped,
+            failed=result.failed,
+        ) + "".join(f"\n· {error}" for error in result.errors[:5]) + (
+            "…" if len(result.errors) > 5 else ""
+        )
+        report = QMessageBox.warning if result.failed or result.errors else QMessageBox.information
+        report(self, text.DATA_CENTER_EXPORT_SUMMARY_TITLE, message)
 
     def _auto_suggest_after_clustering(self, cluster_run: FaceClusterRun) -> None:
         """聚类完成后按名单顺序自动生成建议（D3=A3）。
@@ -1695,38 +1717,6 @@ class MainWindow(QMainWindow):
         self._refresh_filter_persons()
         self._refresh_workspace_state()
 
-    @_exclusive(task_label("export_clusters"))
-    def _on_data_export_clicked(self) -> None:
-        """数据处理中心导出：选目录 → 计划+后台复制 → 终态摘要弹窗。
-
-        单飞经 ``_exclusive``（任务运行期重复点击被准入拒绝）；复制本体在
-        Worker（数百张秒级），完成摘要由 :meth:`_on_completed` 按任务名
-        回调到页面（busy 释放同样经 coordinator 状态回调自动恢复）。
-        """
-        clusters = self._data_processing_page.current_clusters
-        if not any(cluster.photo_count > 0 for cluster in clusters):
-            QMessageBox.information(
-                self, text.DATA_CENTER_EXPORT_SUMMARY_TITLE,
-                text.DATA_CENTER_EXPORT_NOTHING,
-            )
-            return
-        export_root = self._settings_controller.load().default_export_path
-        destination = QFileDialog.getExistingDirectory(
-            self,
-            text.DATA_CENTER_EXPORT_PICK_TITLE,
-            str(export_root) if export_root is not None else "",
-        )
-        if not destination:
-            return
-        runnable = self._data_center_controller.export(
-            Path(destination), clusters,
-        )
-        if runnable is None:
-            return
-        self._connect_task_signals(
-            runnable, self._data_center_controller.connect_signals,
-        )
-
     @_exclusive(task_label("archive_photos"))
     def _on_archive_clicked(self) -> None:
         """Open the archive preview dialog; on accept, start the archive task.
@@ -1932,7 +1922,24 @@ class MainWindow(QMainWindow):
             return
         logger.info("Photo library deleted one run batch (photos + record)")
         self._refresh_photo_list()
-        self._people_admin_page.refresh_recognition_state()
+        # Owner 2026-11-22（迁移主线·阶段 2）：运行记录变化 → 特征数据下拉
+        # （数据中心）与匹配标记（人员页）联动重读。
+        self._data_processing_page.refresh_clustering()
+        self._people_admin_page.refresh_match_state()
+        self._refresh_workspace_state()
+
+    def _on_run_records_changed(self) -> None:
+        """数据处理中心删除运行记录终态——联动其余页面重读。
+
+        记录删除改变特征数据集合与匹配标记锚点：照片库批次轴下拉、人员页
+        标记/统计须重读（与照片库批次删除同一联动语义）；状态栏呈现页面
+        回传的删除摘要。
+        """
+        message = self._data_processing_page.last_deletion_message()
+        if message:
+            self._status_label.setText(message)
+        self._refresh_library_runs()
+        self._people_admin_page.refresh_match_state()
         self._refresh_workspace_state()
 
     def _update_status_counts(self) -> None:
@@ -2192,12 +2199,11 @@ class MainWindow(QMainWindow):
         以所选特征数据（single_run 口径）发起聚类，锚点 = 页面所选识别运行
         （代际挂靠与历史查看不变）。
 
-        Owner 2026-11-22（名单口径进聚类链）：人员名单口径取聚类界面所在
-        页面的当前名单选择（阶段 1 过渡＝人员页批次筛选；阶段 2 迁移后＝
-        数据中心人员名单下拉），随命令进参数快照——聚类完成后的自动建议
-        按同一名单口径执行。
+        Owner 2026-11-22（迁移主线·阶段 2）：聚类卡在数据处理中心——特征
+        数据与人员名单口径均读自本页（「全部名单」＝None 回退全库口径），
+        随命令进参数快照，聚类完成后的自动建议按同一名单口径执行。
         """
-        run_id = self._people_admin_page.selected_recognition_run_id()
+        run_id = self._data_processing_page.selected_recognition_run_id()
         if run_id is None:
             self._status_label.setText(text.CLUSTER_PAGE_NO_RUNS)
             return
@@ -2207,7 +2213,7 @@ class MainWindow(QMainWindow):
         runnable = self._cluster_controller.start_cluster(
             run_id,
             selected_ranges=dialog.selected_ranges,
-            roster_batch_id=self._people_admin_page.selected_source_batch_id(),
+            roster_batch_id=self._data_processing_page.selected_roster_batch_id(),
         )
         if runnable is None:
             reason = self._cluster_controller.last_refusal_reason
@@ -2226,8 +2232,11 @@ class MainWindow(QMainWindow):
         的确认/批量通过准入会被它全部拒绝（日志实证 held by '人脸聚类结果'）。
         对话框自身经协调器准入批量终审（refuse 语义保留）；模态期间用户本就
         无法触达其他窗口动作，此占位纯冗余。
+
+        Owner 2026-11-22（迁移主线·阶段 2）：特征数据与人员名单口径读自
+        数据处理中心聚类卡（原＝人员页批次筛选，入口已迁）。
         """
-        run_id = self._people_admin_page.selected_recognition_run_id()
+        run_id = self._data_processing_page.selected_recognition_run_id()
         if run_id is None:
             self._status_label.setText(text.CLUSTER_PAGE_NO_RUNS)
             return
@@ -2245,9 +2254,8 @@ class MainWindow(QMainWindow):
             list_persons=self._context.services.list_persons,
             task_coordinator=self._task_coordinator,
             task_executor=self._pairing_batch_executor,
-            # 追加轮 28：建议生成的人员侧范围＝人员页当前选定的来源批次
-            # （全部批次视图＝None，回退全库名单口径）。
-            source_batch_id=self._people_admin_page.selected_source_batch_id(),
+            # 名单口径＝数据中心聚类卡当前所选（全部名单＝None，回退全库）。
+            source_batch_id=self._data_processing_page.selected_roster_batch_id(),
         ).exec()
 
     # ------------------------------------------------------------------

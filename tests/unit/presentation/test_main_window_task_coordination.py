@@ -132,7 +132,7 @@ def prepare(window, monkeypatch, tmp_path, name, runnable):
         ))
         run = RecognitionRun(parameters={})
         window._context.repositories.recognition_runs.add_run(run)
-        window._people_admin_page.refresh_clustering()
+        window._data_processing_page.refresh_clustering()
         controller, method, entry = window._cluster_controller, "start_cluster", "cluster_run"
     elif name == "archive_photos":
         monkeypatch.setattr(window, "_effective_archive_root", lambda: tmp_path)
@@ -140,23 +140,9 @@ def prepare(window, monkeypatch, tmp_path, name, runnable):
                             lambda *a, **k: SimpleNamespace(planned_count=1))
         monkeypatch.setattr(module, "ArchivePreviewDialog", lambda *a, **k: dialog)
         controller, method, entry = window._archive_controller, "execute", "archive"
-    elif name == "export_clusters":
-        # 2.9.16 数据处理中心导出：页面持一个真实簇视图（快照缺失也行——
-        # submit 已桩化，execute 不跑），目录选择器桩化即提交。
-        monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
-        monkeypatch.setattr(
-            window._data_processing_page, "_clusters",
-            [ApprovedClusterView(
-                cluster_id=uuid4(), ordinal=0, person_id=uuid4(),
-                person_name="测试", photos=(
-                    ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/a.jpg"),
-                ),
-            )],
-            raising=False,
-        )
-        controller, method, entry = window._data_center_controller, "export", "data_export"
-    else:
-        # Owner 2026-11-22：数据工具「导出数据」也走簇导出管线；对话框替身
+    elif name in ("export", "export_clusters"):
+        # Owner 2026-11-22（迁移主线·阶段 2）：簇导出统一走数据工具
+        # 「导出数据」弹窗（数据处理中心页内导出入口已撤）；对话框替身
         # 携带一个可导出簇，提交仍经 DataCenterController.export。
         monkeypatch.setattr(
             module, "ClusterExportDialog",
@@ -200,10 +186,10 @@ def test_five_tasks_block_every_conflicting_entry_and_cancel_correctly(
     for action in window._conflicting_actions:
         assert not action.isEnabled()
         assert TASK_LABELS[name] in action.toolTip()
-    for other in ("import", "scan", "archive", "export", "data_export",
-                  "settings", "detect_duplicates", "delete_photos",
-                  "delete_person"):
-        getattr(window, f"_on_{other}_clicked")()  # bypass disabled QAction
+        for other in ("import", "scan", "archive", "export",
+                      "settings", "detect_duplicates", "delete_photos",
+                      "delete_person"):
+            getattr(window, f"_on_{other}_clicked")()  # bypass disabled QAction
     window._on_plugin_action("anything")
     assert submit.call_count == 1
     window._on_cancel_clicked()
@@ -493,6 +479,9 @@ def test_cluster_results_dialog_open_does_not_reserve(
             source="ordered_suggestion",
         ),
     ])
+    # Owner 2026-11-22（迁移主线·阶段 2）：聚类入口在数据处理中心——结果
+    # 对话框读取该页所选特征数据。
+    window._data_processing_page.refresh_clustering()
     window._people_admin_page.refresh()
     import photo_archiver.presentation.views.cluster_results_dialog as crd
 

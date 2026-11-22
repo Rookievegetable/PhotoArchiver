@@ -53,6 +53,19 @@ class RosterClusterStatsService:
         generations = self._cluster_repository.list_cluster_runs(recognition_run_id)
         return generations[0] if generations else None
 
+    def latest_generation(self) -> FaceClusterRun | None:
+        """Return the globally newest clustering generation across all runs.
+
+        Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：聚类卡迁出人员页后，
+        名单页的匹配标记/统计面板失去"所选识别运行"上下文——锚点改定**全库
+        最新代际**（``list_all_cluster_runs`` 升序末位 = created_at 最大）。
+        返回代际的 ``recognition_run_id`` 仍可喂给既有 ``anchor_generation``
+        （全库最新代际必为其所属运行的最新代际——更晚的代际只会更"新"），
+        既有读取方法零改动。
+        """
+        runs = self._cluster_repository.list_all_cluster_runs()
+        return runs[-1] if runs else None
+
     def matched_person_ids(self, recognition_run_id: UUID) -> set[UUID]:
         """Distinct persons among the anchor generation's active decisions.
 

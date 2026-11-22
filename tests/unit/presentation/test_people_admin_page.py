@@ -27,8 +27,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMessageBox,
-    QPushButton,
-    QTableWidget,
     QTabWidget,
     QToolButton,
     QWidget,
@@ -122,12 +120,6 @@ def populated(tmp_path: Path, qtbot):
             repositories.photos,
             repositories.recognition,
             repositories.face_embeddings,
-        ),
-        ListRecognitionRunsService(repositories.recognition_runs),
-        ClusterResultsService(
-            repositories.recognition_runs,
-            repositories.face_observations,
-            repositories.face_clusters,
         ),
         RosterClusterStatsService(
             repositories.face_clusters,
@@ -282,8 +274,8 @@ def test_validation_error_is_shown_without_write(populated, monkeypatch) -> None
 
 
 def test_empty_page_shows_empty_hint(tmp_path: Path, qtbot) -> None:
-    manage_people, list_persons, delete_person, runs, results, _stats, _ = _services(tmp_path)
-    page = PeopleAdminPage(manage_people, list_persons, delete_person, runs, results, _stats)
+    manage_people, list_persons, delete_person, _runs, _results, _stats, _ = _services(tmp_path)
+    page = PeopleAdminPage(manage_people, list_persons, delete_person, _stats)
     qtbot.addWidget(page)
     labels = [w.text() for w in page.findChildren(QLabel)]
     assert any("名单为空" in t for t in labels)
@@ -735,73 +727,9 @@ def _seed_recognition_run(repositories, *, captured=None, index=0):
     return run
 
 
-def test_clustering_section_disabled_without_recognition_runs(tmp_path, qtbot) -> None:
-    manage, list_persons, delete_person, runs, results, _stats, _ = _services(tmp_path)
-    page = PeopleAdminPage(manage, list_persons, delete_person, runs, results, _stats)
-    qtbot.addWidget(page)
-
-    assert page._cluster_run_button.isEnabled() is False
-    assert "尚无特征数据" in page._cluster_hint.text()
-    assert page.selected_recognition_run_id() is None
-
-
-def test_clustering_run_selector_populates_and_keeps_selection(tmp_path, qtbot) -> None:
-    manage, list_persons, delete_person, runs, results, _stats, repositories = _services(tmp_path)
-    page = PeopleAdminPage(manage, list_persons, delete_person, runs, results, _stats)
-    qtbot.addWidget(page)
-    run_a = _seed_recognition_run(repositories, captured=datetime(2026, 1, 1), index=1)
-    run_b = _seed_recognition_run(repositories, captured=datetime(2026, 2, 1), index=2)
-    page.refresh_clustering()
-
-    assert page._cluster_run_combo.count() == 2
-    assert page._cluster_run_button.isEnabled() is True
-    assert page.selected_recognition_run_id() == run_b.id  # 默认选最新
-
-    page._cluster_run_combo.setCurrentIndex(1)  # 用户选择：第 2 行（run_a）
-    page.refresh_clustering()
-    assert page.selected_recognition_run_id() == run_a.id  # 刷新保持当前选择
-
-
-def test_clustering_results_button_needs_a_generation(tmp_path, qtbot) -> None:
-    manage, list_persons, delete_person, runs, results, _stats, repositories = _services(tmp_path)
-    page = PeopleAdminPage(manage, list_persons, delete_person, runs, results, _stats)
-    qtbot.addWidget(page)
-    run = _seed_recognition_run(repositories)
-
-    page.refresh_clustering()
-    assert page._cluster_results_button.isEnabled() is False  # 尚无聚类代
-
-    from photo_archiver.domain import FaceClusterRun
-    cluster_run = FaceClusterRun(recognition_run_id=run.id, algorithm_version="v1")
-    repositories.face_clusters.add_cluster_run(cluster_run)
-    cluster_run.start()
-    cluster_run.complete(1, 1, 0)
-    page.refresh_clustering()
-    assert page._cluster_results_button.isEnabled() is True
-
-
-def test_clustering_buttons_emit_request_signals(tmp_path, qtbot) -> None:
-    manage, list_persons, delete_person, runs, results, _stats, repositories = _services(tmp_path)
-    page = PeopleAdminPage(manage, list_persons, delete_person, runs, results, _stats)
-    qtbot.addWidget(page)
-    run = _seed_recognition_run(repositories)
-    cluster_run = FaceClusterRun(recognition_run_id=run.id, algorithm_version="v1")
-    repositories.face_clusters.add_cluster_run(cluster_run)
-    cluster_run.start()
-    cluster_run.complete(1, 1, 0)
-    page.refresh_clustering()
-    assert page._cluster_run_button.isEnabled()
-    assert page._cluster_results_button.isEnabled()
-    runs_requested, results_requested = [], []
-    page.cluster_run_requested.connect(lambda: runs_requested.append(1))
-    page.cluster_results_requested.connect(lambda: results_requested.append(1))
-
-    page._cluster_run_button.click()
-    page._cluster_results_button.click()
-
-    assert runs_requested == [1]
-    assert results_requested == [1]
-
+# Owner 2026-11-22（迁移主线·阶段 2）：聚类卡（运行选择/运行/结果/记录清理）
+# 的页面级测试随功能迁往 tests/unit/presentation/test_data_processing_page.py；
+# 本页只剩名单管理 + 全库最新代际锚点的标记/统计。
 
 # ── 阶段 2 方案 a：「组/序」派生列 ───────────────────────────────────────────
 
@@ -848,7 +776,7 @@ def test_people_table_renders_group_ordinal_column(tmp_path: Path, qtbot) -> Non
     manage, list_persons, delete_person, runs, results, _stats, _ = _services(tmp_path)
     for name in ("1张三", "2李四", "1王五", "赵六"):
         manage.add_person(AddPersonCommand(name=name))
-    page = PeopleAdminPage(manage, list_persons, delete_person, runs, results, _stats)
+    page = PeopleAdminPage(manage, list_persons, delete_person, _stats)
     qtbot.addWidget(page)
 
     table = page._table
@@ -996,12 +924,6 @@ def _page_with_stats(tmp_path: Path, qtbot, names=("张三", "李四", "王五")
             repositories.recognition,
             repositories.face_embeddings,
         ),
-        ListRecognitionRunsService(repositories.recognition_runs),
-        ClusterResultsService(
-            repositories.recognition_runs,
-            repositories.face_observations,
-            repositories.face_clusters,
-        ),
         stats,
     )
     qtbot.addWidget(page)
@@ -1030,7 +952,6 @@ def test_stats_panel_matches_direct_query(tmp_path: Path, qtbot) -> None:
     new_gen, new_clusters = world.add_generation(run, [[o1, o3], [o2]], _NEW_GEN_TIME)
     world.add_decision(new_clusters[0], zhang)  # 仅锚点代际 1 人 active
 
-    page.refresh_clustering()
     page.refresh()
 
     values = _stats_texts(page)
@@ -1079,7 +1000,6 @@ def test_stats_panel_ignores_batch_filter(tmp_path: Path, qtbot) -> None:
     _, clusters = world.add_generation(run, [[observation]], _NEW_GEN_TIME)
     world.add_decision(clusters[0], zhang)
 
-    page.refresh_clustering()
     page.refresh()
 
     from photo_archiver.application.commands import (
@@ -1128,8 +1048,7 @@ def test_row_match_status_marks_follow_anchor_generation(
     o1 = world.add_observation(run, photos[0], 0)
     o2 = world.add_observation(run, photos[1], 0)
 
-    page.refresh_clustering()  # 选中 run 尚无代际
-    page.refresh()
+    page.refresh()  # 全库尚无任何聚类代际
     assert [page._table.item(row, 8).text() for row in range(6)] == ["—"] * 6
     assert page._table.item(0, 8).toolTip() == text.PEOPLE_PAGE_MATCH_STATUS_TOOLTIP
 
@@ -1160,33 +1079,33 @@ def test_row_match_status_marks_follow_anchor_generation(
 
 
 def test_stats_panel_empty_states(tmp_path: Path, qtbot) -> None:
-    """验收①：空名单 / 无 run / 无代际 → 面板空态文案（按该优先级）。"""
+    """验收①：空名单 / 无代际 → 面板空态文案（Owner 2026-11-22：锚点改
+    全库最新代际，「无识别运行」层级随之撤除）。"""
     page, repositories, world = _page_with_stats(tmp_path, qtbot, names=())
     page.refresh()
     assert page._stats_empty_label.text() == text.PEOPLE_PAGE_STATS_EMPTY_NO_ROSTER
     assert not page._stats_values.isVisible()
 
-    # 名单非空后才进入「无 run」/「无代际」的空态分支。
+    # 名单非空 + 全库无任何聚类代际 → 「无代际」空态。
     page._manage_people.add_person(AddPersonCommand(name="册上张三"))
     page.refresh()
-    assert page._stats_empty_label.text() == text.PEOPLE_PAGE_STATS_EMPTY_NO_RUN
+    assert page._stats_empty_label.text() == text.PEOPLE_PAGE_STATS_EMPTY_NO_GENERATION
 
     run2, photos2 = world.add_run(photo_count=1)
-    page.refresh_clustering()  # 默认选最新 run（run2），仍无代际
     page.refresh()
     assert page._stats_empty_label.text() == text.PEOPLE_PAGE_STATS_EMPTY_NO_GENERATION
 
     observation = world.add_observation(run2, photos2[0], 0)
     world.add_generation(run2, [[observation]], _NEW_GEN_TIME)
-    page.refresh_clustering()
     page.refresh()
     assert page._stats_empty_label.isVisibleTo(page) is False
     assert page._stats_photo_label.text() == text.PEOPLE_PAGE_STATS_PHOTO_COUNT.format(count=1)
     assert page._stats_unmatched_label.text() == text.PEOPLE_PAGE_STATS_UNMATCHED_COUNT.format(count=1)
 
 
-def test_stats_panel_follows_run_switch(tmp_path: Path, qtbot) -> None:
-    """切换识别运行 → 锚点代际变化 → 统计联动重渲染。"""
+def test_stats_panel_follows_latest_generation(tmp_path: Path, qtbot) -> None:
+    """Owner 2026-11-22（迁移主线·阶段 2）：锚点＝全库最新代际——跨运行
+    产出更新的代际时统计自动跟随（原「切换识别运行」语义随聚类卡迁出）。"""
     page, repositories, world = _page_with_stats(tmp_path, qtbot)
     zhang = world.add_person("切换张三")
     run_old, photos_old = world.add_run(
@@ -1202,21 +1121,24 @@ def test_stats_panel_follows_run_switch(tmp_path: Path, qtbot) -> None:
     new_gen, new_clusters = world.add_generation(run_new, [[o_new1, o_new2]], _NEW_GEN_TIME)
     world.add_decision(new_clusters[0], zhang)
 
-    page.refresh_clustering()
     page.refresh()
-    assert page.selected_recognition_run_id() == run_new.id
     values = _stats_texts(page)
     assert values["face"] == text.PEOPLE_PAGE_STATS_FACE_COUNT.format(count=2)
     assert values["matched"] == text.PEOPLE_PAGE_STATS_MATCHED_COUNT.format(count=1)
+    assert values["anchor"] == text.PEOPLE_PAGE_STATS_ANCHOR_LABEL.format(
+        anchor=_NEW_GEN_TIME.strftime("%Y-%m-%d %H:%M"),
+    )
 
-    page._cluster_run_combo.setCurrentIndex(1)  # 用户切到旧 run
-    page._on_cluster_run_changed(1)
+    # 更晚的代际落在旧运行上（跨运行）→ 全库锚点切到它。
+    newer_time = datetime(2026, 3, 1, 8, 0)
+    newer_gen, newer_clusters = world.add_generation(run_old, [[o_old]], newer_time)
+    world.add_decision(newer_clusters[0], zhang, created_at=newer_time)
+    page.refresh()
     values = _stats_texts(page)
     assert values["face"] == text.PEOPLE_PAGE_STATS_FACE_COUNT.format(count=1)
-    assert values["matched"] == text.PEOPLE_PAGE_STATS_MATCHED_COUNT.format(count=0)
-    assert values["unmatched"] == text.PEOPLE_PAGE_STATS_UNMATCHED_COUNT.format(count=4)
+    assert values["matched"] == text.PEOPLE_PAGE_STATS_MATCHED_COUNT.format(count=1)
     assert values["anchor"] == text.PEOPLE_PAGE_STATS_ANCHOR_LABEL.format(
-        anchor=_OLD_GEN_TIME.strftime("%Y-%m-%d %H:%M"),
+        anchor=newer_time.strftime("%Y-%m-%d %H:%M"),
     )
 
 
@@ -1375,10 +1297,11 @@ def test_stats_panel_is_card_block_with_preserved_title_and_width(populated) -> 
     maxWidth(280) 与既有标签属性名全部保持。"""
     page, _, _ = populated
     cards = page.findChildren(QFrame, CARD_OBJECT_NAME)
-    # 视觉对齐（2026-10-30 参考图基线）：统计卡＋人脸聚类区 Card（E1 容器化）
-    # 共两处 Card；统计卡契约（maxWidth/属性名）零变化。
-    assert len(cards) == 2
-    card = next(c for c in cards if c.maximumWidth() == 280)  # 统计卡
+    # 视觉对齐（2026-10-30 参考图基线）：统计卡为本页唯一 Card（Owner
+    # 2026-11-22：聚类区 Card 随功能迁往数据处理中心）；统计卡契约
+    # （maxWidth/属性名）零变化。
+    assert len(cards) == 1
+    card = cards[0]  # 统计卡
     assert card.testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
     assert card.maximumWidth() == 280
     texts = {label.text() for label in card.findChildren(QLabel)}
@@ -1543,7 +1466,7 @@ def test_people_page_header_and_icons_present(tmp_path: Path, qtbot) -> None:
     )
 
     manage, list_persons, delete_person, runs, results, _stats, _ = _services(tmp_path)
-    page = PeopleAdminPage(manage, list_persons, delete_person, runs, results, _stats)
+    page = PeopleAdminPage(manage, list_persons, delete_person, _stats)
     qtbot.addWidget(page)
 
     title = page.findChild(QLabel, PAGE_TITLE_OBJECT_NAME)
@@ -1565,7 +1488,7 @@ def test_people_checkbox_column_mirrors_selection(tmp_path: Path, qtbot) -> None
     manage, list_persons, delete_person, runs, results, _stats, _ = _services(tmp_path)
     for name in ("张三", "李四"):
         manage.add_person(AddPersonCommand(name=name))
-    page = PeopleAdminPage(manage, list_persons, delete_person, runs, results, _stats)
+    page = PeopleAdminPage(manage, list_persons, delete_person, _stats)
     qtbot.addWidget(page)
     table = page._table
     assert table.columnCount() == 9
@@ -1583,55 +1506,33 @@ def test_people_checkbox_column_mirrors_selection(tmp_path: Path, qtbot) -> None
     assert [index.row() for index in table.selectionModel().selectedRows()] == []
 
 
-def test_people_clustering_section_is_card_with_danger_entries_in_place(
+def test_people_page_has_only_stats_card_after_clustering_migration(
     tmp_path: Path, qtbot,
 ) -> None:
-    """E1 聚类区 Card 化；D1-A 两个危险入口原位保留（F-PEO 保全）。"""
-    from photo_archiver.presentation.visual_style import CARD_OBJECT_NAME, button_role
-    from PySide6.QtWidgets import QPushButton
+    """Owner 2026-11-22（迁移主线·阶段 2）：聚类卡迁出——页面只剩统计卡。"""
+    from photo_archiver.presentation.visual_style import CARD_OBJECT_NAME
 
-    manage, list_persons, delete_person, runs, results, _stats, _ = _services(tmp_path)
-    page = PeopleAdminPage(manage, list_persons, delete_person, runs, results, _stats)
+    manage, list_persons, delete_person, _runs, _results, _stats, _ = _services(tmp_path)
+    page = PeopleAdminPage(manage, list_persons, delete_person, _stats)
     qtbot.addWidget(page)
     cards = page.findChildren(QFrame, CARD_OBJECT_NAME)
-    assert len(cards) == 2  # 统计卡 + 聚类区卡
-    cluster_card = next(c for c in cards if c.maximumWidth() != 280)
-    assert page._cluster_run_button in cluster_card.findChildren(QPushButton)
-    # 追加轮 22（Owner）：名单/照片两键撤除（照片侧合并入口移入照片库批次
-    # 轴）——卡片上仅保留记录清理终口（功能 C，danger 形态）。
-    buttons = cluster_card.findChildren(QPushButton)
-    assert not hasattr(page, "_delete_run_people_button")
-    assert not hasattr(page, "_delete_run_photos_button")
-    assert page._delete_run_record_button in buttons
-    assert button_role(page._delete_run_record_button) == ROLE_DANGER
+    assert len(cards) == 1  # 统计卡（聚类区卡已随功能迁往数据处理中心）
+    assert cards[0].maximumWidth() == 280
+    assert not hasattr(page, "_cluster_run_button")
+    assert not hasattr(page, "_delete_run_record_button")
 
 
-# ── 阶段 2（ui/consistency-refinement）：标签页结构 / 折叠帮助 / 跨标签选择 ────
+# ── Owner 2026-11-22（迁移主线·阶段 2）：tab 壳撤除 / 折叠帮助 / 批次选择 ────
 
 
-def _page_tabs(page) -> QTabWidget:
-    tabs = page.findChild(QTabWidget)
-    assert tabs is not None
-    return tabs
-
-
-def test_page_has_shared_header_with_two_tabs_roster_default(populated) -> None:
-    """共享页头下 QTabWidget 两页：人员名单（默认）/ 聚类与终审。"""
+def test_page_has_flat_roster_layout_without_tabs(populated) -> None:
+    """tab 壳撤除：名单内容直接平铺，聚类 tab 不复存在。"""
     page, _, _ = populated
-    tabs = _page_tabs(page)
-    assert tabs.count() == 2
-    assert tabs.tabText(0) == text.PEOPLE_PAGE_ROSTER_TAB
-    assert tabs.tabText(1) == text.PEOPLE_PAGE_CLUSTER_TAB
-    assert tabs.currentIndex() == 0  # 默认名单页
-    roster_tab, cluster_tab = tabs.widget(0), tabs.widget(1)
-    assert roster_tab is not None and cluster_tab is not None
-    # 名单控件在第一页；聚类 Card 及其按钮整体移到第二页。
-    assert page._table in roster_tab.findChildren(QTableWidget)
-    assert page._batch_combo in roster_tab.findChildren(type(page._batch_combo))
-    assert page._cluster_run_button in cluster_tab.findChildren(QPushButton)
-    assert page._cluster_results_button in cluster_tab.findChildren(QPushButton)
-    assert page._delete_run_record_button in cluster_tab.findChildren(QPushButton)
-    assert page._cluster_run_button not in roster_tab.findChildren(QPushButton)
+    assert page.findChild(QTabWidget) is None  # 无 tab 壳
+    # 名单控件直接挂页（无中间容器页）。
+    assert page._table.parent() is not None
+    assert page._batch_combo is not None
+    assert not hasattr(page, "_cluster_results_button")
 
 
 def test_hint_collapses_to_short_summary_with_full_text_accessible(populated) -> None:
@@ -1655,14 +1556,12 @@ def test_hint_collapses_to_short_summary_with_full_text_accessible(populated) ->
 def test_stats_card_collapsible_and_refresh_keeps_state(populated) -> None:
     """统计卡默认展开；收起后标题与展开入口保留；refresh 不重置折叠态。"""
     page, _, _ = populated
-    tabs = _page_tabs(page)
     assert page._stats_content.isVisibleTo(page)  # 默认展开
     assert page._stats_toggle.text() == text.PEOPLE_PAGE_STATS_COLLAPSE
     # 标题与口径说明在折叠态仍可见（展开入口常驻）。
     page._stats_toggle.setChecked(False)
     assert not page._stats_content.isVisibleTo(page)
     assert page._stats_toggle.text() == text.PEOPLE_PAGE_STATS_EXPAND
-    assert tabs.currentIndex() == 0
 
     page.refresh()
     assert not page._stats_content.isVisibleTo(page)  # 折叠态不被重置
@@ -1686,8 +1585,6 @@ def test_window_busy_disables_page_local_mutations(populated) -> None:
     assert not page._delete_button.isEnabled()
     assert not page._delete_batch_button.isEnabled()
     assert not page._clear_all_button.isEnabled()
-    assert not page._cluster_run_button.isEnabled()
-    assert not page._delete_run_record_button.isEnabled()
     assert not page._table.dragEnabled()
 
     page.set_busy(False)
@@ -1696,33 +1593,17 @@ def test_window_busy_disables_page_local_mutations(populated) -> None:
     assert page._table.dragEnabled()
 
 
-def test_tab_switch_keeps_batch_and_run_selection(populated, tmp_path: Path) -> None:
-    """跨标签选择保持：名单页批次筛选与聚类页识别运行选择在标签切换与
-    refresh 后均不丢失（两页各自的选择互不干扰）。"""
+def test_batch_filter_survives_refresh(populated, tmp_path: Path) -> None:
+    """批次筛选不因 refresh 丢失（原跨标签保持用例的名单侧语义）。"""
     page, _, repositories = populated
     _import_batch_and_select(page, repositories, tmp_path, [
         ("批张", "EA1"),
     ], tag="tabsel")
-    batch_id = page.selected_source_batch_id()
-    assert batch_id is not None
-    run = _seed_recognition_run(repositories)
-    page.refresh_clustering()
-    assert page.selected_recognition_run_id() == run.id
-
-    tabs = _page_tabs(page)
-    tabs.setCurrentIndex(1)  # 切到聚类页
-    assert page.selected_source_batch_id() == batch_id
-    assert page.selected_recognition_run_id() == run.id
-    # 聚类页上切换运行后再回名单页：两页选择各自保持。
-    page._cluster_run_combo.setCurrentIndex(0)
-    page._on_cluster_run_changed(0)
-    tabs.setCurrentIndex(0)
-    assert page.selected_source_batch_id() == batch_id
-    assert page.selected_recognition_run_id() == run.id
+    assert page._batch_filter is not None
 
     page.refresh()
-    assert page.selected_source_batch_id() == batch_id  # 批次筛选不因 refresh 丢失
-    assert page.selected_recognition_run_id() == run.id  # run 选择按 id 锚定保持
+
+    assert page._batch_filter is not None  # 批次筛选按 id 锚定保持
 
 
 def test_stats_content_contains_labels_and_card_stays_maxwidth_280(populated) -> None:

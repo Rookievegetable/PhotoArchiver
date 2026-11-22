@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -45,9 +44,7 @@ from photo_archiver.application.commands import (
 )
 from photo_archiver.application.dtos import ImportBatchSummary, PersonDeletionResult
 from photo_archiver.application.services import (
-    ClusterResultsService,
     ListPersonsService,
-    ListRecognitionRunsService,
     ManagePeopleService,
     RosterClusterStatsService,
 )
@@ -77,9 +74,6 @@ from photo_archiver.presentation.views.person_deletion_dialog import (
     PersonDeletionDialog,
 )
 from photo_archiver.presentation.views.person_edit_dialog import PersonEditDialog
-from photo_archiver.presentation.views.run_deletion_dialog import (
-    RunRecordDeletionDialog,
-)
 
 # 界面优化 §4.1：取消行内操作列——编辑移至工具栏（选中行生效），
 # 减少操作栏占用；身份/排序/批次归属/删除能力全部保留。
@@ -284,15 +278,18 @@ class _ReorderableTable(QTableWidget):
 
 
 class PeopleAdminPage(QWidget):
-    """Ordered roster table with add/edit/delete and drag reordering."""
+    """Ordered roster table with add/edit/delete and drag reordering.
+
+    Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：聚类与终审功能迁往数据
+    处理中心——本页回归纯名单管理（tab 壳撤除，内容平铺）；匹配标记与统计
+    面板的锚点改为**全库最新聚类代际**（``RosterClusterStatsService.
+    latest_generation``），不再依赖本页的运行选择上下文。
+    """
 
     # structure_changed=False marks a pure reorder: the roster contents are
     # unchanged, so the window leaves the filter axis and the readiness
     # snapshot alone (the page has already re-rendered itself by then).
     people_changed = Signal(bool)
-    # D-4 聚类入口：页面只发请求信号，运行/对话框由主窗口按既有任务管线处理。
-    cluster_run_requested = Signal()
-    cluster_results_requested = Signal()
     # 名单导入入口（Owner 2026-10-30：顶部工具栏撤除后，导入人员移入本页）。
     # 页面只发请求信号；主窗口接到后经既有 _import_action 触发（任务准入/
     # 忙碌置灰语义不变）。
@@ -303,10 +300,7 @@ class PeopleAdminPage(QWidget):
         manage_people: ManagePeopleService,
         list_persons: ListPersonsService,
         delete_person,
-        list_recognition_runs: ListRecognitionRunsService,
-        cluster_results: ClusterResultsService,
         roster_cluster_stats: RosterClusterStatsService,
-        delete_run_record=None,
         parent: QWidget | None = None,
     ) -> None:
         """Initialize the page with its Application services.
@@ -317,23 +311,15 @@ class PeopleAdminPage(QWidget):
                 (the deletion use case is not on ``ManagePeopleService``).
             delete_person: The existing deletion use case (preview + execute),
                 reused so cascade semantics stay in one place.
-            list_recognition_runs: Read-only recognition runs for the D-4
-                clustering entry's run selector.
-            cluster_results: Read-only cluster generations/results for the
-                clustering section's availability and results dialog.
             roster_cluster_stats: P4 read-only statistics use case — the
-                anchor-generation four numbers and per-person match marks.
-            delete_run_record: 运行级记录清理服务（批次删除功能 C，追加轮 21）。
+                latest-generation four numbers and per-person match marks.
             parent: Optional parent widget.
         """
         super().__init__(parent)
         self._manage_people = manage_people
         self._list_persons = list_persons
         self._delete_person = delete_person
-        self._list_recognition_runs = list_recognition_runs
-        self._cluster_results = cluster_results
         self._roster_stats = roster_cluster_stats
-        self._delete_run_record = delete_run_record
         self._rows: list[Person] = []
         self._batches: tuple[ImportBatchSummary, ...] = ()
         self._batch_filter: UUID | None = None
@@ -346,16 +332,15 @@ class PeopleAdminPage(QWidget):
     # ── UI construction ──────────────────────────────────────────────────
 
     def _build_ui(self) -> None:
-        """Lay out shared header + two tabs（名单 / 聚类）.
+        """Lay out shared header + roster content（tab 壳撤除，内容平铺）.
 
-        阶段 2（ui/consistency-refinement）：共享页头下 QTabWidget 两页——
-        「人员名单」（默认页）承载批次回看、两行工具栏、表格与统计卡；
-        「聚类与终审」承载原聚类 Card（运行选择/运行/结果/记录清理）。
-        页面信号、控件属性名、选择/聚类行为零变化。
+        Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：「聚类与终审」tab
+        迁往数据处理中心——本页只剩名单管理，QTabWidget 外壳撤除，名单区
+        （批次回看、两行工具栏、表格与统计卡）直接平铺在共享页头下。
         """
         layout = QVBoxLayout(self)
 
-        # 参考图 A1/A2：页头大标题＋副标题（纯视觉容器；两标签页共享）。
+        # 参考图 A1/A2：页头大标题＋副标题（纯视觉容器）。
         # 参考图基线（Owner 2026-10-30）：页头加品牌蓝图标，五页同一语言。
         header_layout = QHBoxLayout()
         header_layout.setContentsMargins(0, 0, 0, 0)
@@ -377,19 +362,7 @@ class PeopleAdminPage(QWidget):
         header_layout.addStretch()
         layout.addLayout(header_layout)
 
-        self._tabs = QTabWidget(self)
-        roster_tab = QWidget(self)
-        roster_layout = QVBoxLayout(roster_tab)
-        self._build_roster_tab(roster_layout)
-        self._tabs.addTab(roster_tab, text.PEOPLE_PAGE_ROSTER_TAB)
-        cluster_tab = QWidget(self)
-        cluster_layout = QVBoxLayout(cluster_tab)
-        self._build_clustering_ui(cluster_layout)
-        self._tabs.addTab(cluster_tab, text.PEOPLE_PAGE_CLUSTER_TAB)
-        self._tabs.setCurrentIndex(0)  # 默认名单页
-        # 聚类页停留期间名单表被隐藏：切回名单页时重摆表头全选框几何。
-        self._tabs.currentChanged.connect(self._on_tab_changed)
-        layout.addWidget(self._tabs)
+        self._build_roster_tab(layout)
 
     def _build_roster_tab(self, layout: QVBoxLayout) -> None:
         """Build the roster tab: collapsible hint, batch row, toolbar, table."""
@@ -522,11 +495,6 @@ class PeopleAdminPage(QWidget):
         """Disable page-local mutations while a window task owns the workspace."""
         self._busy = busy
         self._render_action_state()
-        self._render_cluster_availability()
-
-    def show_clustering(self) -> None:
-        """Select the clustering/review tab without rebuilding any state."""
-        self._tabs.setCurrentIndex(1)
 
     def _on_hint_toggled(self, expanded: bool) -> None:
         """折叠帮助：展开显示完整 PEOPLE_PAGE_HINT，收起只留首句摘要。"""
@@ -534,10 +502,6 @@ class PeopleAdminPage(QWidget):
         self._hint_toggle.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow,
         )
-
-    def _on_tab_changed(self, _index: int) -> None:
-        """切回名单页时重摆表头全选框（表格隐藏期间的布局变化不触发 resize）。"""
-        self._sync_header_check_geometry()
 
     def _build_stats_panel(self, parent: QWidget) -> QFrame:
         """Build the P4 statistics card（锚点、四数、口径说明；P0-4 N4 卡组化）.
@@ -627,7 +591,6 @@ class PeopleAdminPage(QWidget):
         roster = self._manage_people.roster()
         self._rows = list(roster.people)
         self._batches = roster.batches
-        self.refresh_clustering()
         self._load_match_marks()
         self._render_batch_combo()
         self._render_rows()
@@ -637,36 +600,39 @@ class PeopleAdminPage(QWidget):
     def _load_match_marks(self) -> None:
         """Load the per-person match marks against the anchor generation（P4/D3-A）.
 
-        锚点 = 当前选中识别运行的最新聚类代际；无 run 或无代际时无判定数据
-        （``_match_marks_loaded=False``，行内显示「—」）。只读，零写入。
+        Owner 2026-11-22（迁移主线·阶段 2）：锚点 = **全库最新聚类代际**
+        （``latest_generation``）——本页不再持有运行选择上下文；无代际时无
+        判定数据（``_match_marks_loaded=False``，行内显示「—」）。只读，零
+        写入。
         """
         self._matched_ids = set()
         self._match_marks_loaded = False
-        run_id = self.selected_recognition_run_id()
-        if run_id is None:
+        latest = self._roster_stats.latest_generation()
+        if latest is None or latest.recognition_run_id is None:
             return
+        run_id = latest.recognition_run_id
         try:
             self._matched_ids = self._roster_stats.matched_person_ids(run_id)
-            self._match_marks_loaded = (
-                self._roster_stats.anchor_generation(run_id) is not None
-            )
+            self._match_marks_loaded = True
         except Exception as exc:  # noqa: BLE001  UI boundary: degrade, log, no crash
             logger.warning("People page match-mark refresh failed: {}", exc)
 
     def _refresh_stats(self) -> None:
         """Re-render the statistics panel from the anchor generation（P4）.
 
-        空态优先级（任务书 §1.1 边界）：空名单 → 无识别运行 → 无聚类代际；
-        批次筛选不参与（``roster_total`` 取全名单 ``len(self._rows)``）。
+        Owner 2026-11-22（迁移主线·阶段 2）：锚点 = 全库最新聚类代际。
+        空态优先级：空名单 → 无聚类代际；批次筛选不参与（``roster_total``
+        取全名单 ``len(self._rows)``）。
         """
         try:
             if not self._rows:
                 self._render_stats_empty(text.PEOPLE_PAGE_STATS_EMPTY_NO_ROSTER)
                 return
-            run_id = self.selected_recognition_run_id()
-            if run_id is None:
-                self._render_stats_empty(text.PEOPLE_PAGE_STATS_EMPTY_NO_RUN)
+            latest = self._roster_stats.latest_generation()
+            if latest is None or latest.recognition_run_id is None:
+                self._render_stats_empty(text.PEOPLE_PAGE_STATS_EMPTY_NO_GENERATION)
                 return
+            run_id = latest.recognition_run_id
             stats = self._roster_stats.stats(run_id, roster_total=len(self._rows))
             if stats is None:
                 self._render_stats_empty(text.PEOPLE_PAGE_STATS_EMPTY_NO_GENERATION)
@@ -748,7 +714,7 @@ class PeopleAdminPage(QWidget):
         """Refill the batch selector, preserving the active filter.
 
         恢复用**值扫描**而非 findData——QVariant 对值相等但非同一实例的
-        UUID 匹配不可靠（本文件 _select_person 与 refresh_clustering 同教
+        UUID 匹配不可靠（本文件 _select_person 与各下拉 refill 同教
         训）；匹配失败（批次已消失）才回落「全部批次」。
         """
         self._batch_combo.blockSignals(True)
@@ -1183,152 +1149,17 @@ class PeopleAdminPage(QWidget):
             structure_changed=False,
         )
 
-    # ── D-4 聚类入口 ───────────────────────────────────────────────────
+    # ── 匹配标记（锚点=全库最新代际；聚类卡已迁数据处理中心） ──────────
 
-    def _build_clustering_ui(self, layout: QVBoxLayout) -> None:
-        """Build the clustering group: run selector, run + results buttons.
+    def refresh_match_state(self) -> None:
+        """Refresh match marks, row text and statistics from the latest generation.
 
-        页面只发请求信号——运行走主窗口的 TaskCoordinator 管线（互斥/取消/
-        状态栏），结果对话框由主窗口打开（父窗口与缩略图通道注入）。
+        Owner 2026-11-22（迁移主线·阶段 2）：特征数据下拉随聚类卡迁往数据
+        处理中心——聚类/扫描终态后由窗口调用本方法（替代原
+        ``refresh_recognition_state``），标记与统计按全库最新代际重读。
         """
-        # E1（taskbook-3 §3 [V]）：QGroupBox → Card 容器化（纯视觉；全部
-        # 按钮与 D1-A 两个危险入口原位保留）。
-        group = QFrame(self)
-        style_card(group)
-        group_layout = QVBoxLayout(group)
-        group_title = QLabel(text.CLUSTER_PAGE_GROUP, group)
-        style_section_title(group_title)
-        group_layout.addWidget(group_title)
-        row = QHBoxLayout()
-        row.addWidget(QLabel(text.CLUSTER_PAGE_RUN_LABEL, group))
-        self._cluster_run_combo = QComboBox(group)
-        self._cluster_run_combo.setMinimumWidth(280)
-        # P4：切换识别运行 → 锚点变化 → 行内匹配标记与统计面板联动重渲染
-        # （刷新期间 refill 用 blockSignals 包裹，不会触发本槽）。
-        self._cluster_run_combo.currentIndexChanged.connect(self._on_cluster_run_changed)
-        row.addWidget(self._cluster_run_combo)
-        self._cluster_run_button = QPushButton(text.CLUSTER_PAGE_RUN_BUTTON, group)
-        self._cluster_run_button.clicked.connect(self.cluster_run_requested.emit)
-        assign_role(self._cluster_run_button, ROLE_PRIMARY)
-        assign_button_icon(self._cluster_run_button, "play", token("pa-accent-text"))
-        row.addWidget(self._cluster_run_button)
-        self._cluster_results_button = QPushButton(text.CLUSTER_PAGE_RESULTS_BUTTON, group)
-        self._cluster_results_button.clicked.connect(self.cluster_results_requested.emit)
-        assign_role(self._cluster_results_button, ROLE_SECONDARY)
-        assign_button_icon(self._cluster_results_button, "view", token("pa-text-secondary"))
-        row.addWidget(self._cluster_results_button)
-        # 批次级删除（识别运行锚点）：「批次」在这里指**识别运行**（照片只
-        # 挂在运行下）。追加轮 22：名单/照片两入口撤除（照片侧合并入口移入
-        # 照片库批次轴），仅保留记录清理终口（功能 C）。
-        self._delete_run_record_button = QPushButton(
-            text.PEOPLE_PAGE_DELETE_RUN_RECORD_BUTTON, group,
-        )
-        self._delete_run_record_button.clicked.connect(
-            self._on_delete_run_record_clicked,
-        )
-        assign_role(self._delete_run_record_button, ROLE_DANGER)
-        row.addWidget(self._delete_run_record_button)
-        row.addStretch()
-        group_layout.addLayout(row)
-        hint = QLabel(text.CLUSTER_PAGE_HINT, group)
-        hint.setWordWrap(True)
-        group_layout.addWidget(hint)
-        self._cluster_hint = QLabel("", group)
-        self._cluster_hint.setWordWrap(True)
-        group_layout.addWidget(self._cluster_hint)
-        layout.addWidget(group)
-
-    def refresh_recognition_state(self) -> None:
-        """Refresh the run selector, match marks, row text and statistics together."""
-        self.refresh_clustering()
         self._load_match_marks()
         self._render_rows()
-        self._refresh_stats()
-
-    def refresh_clustering(self) -> None:
-        """Reload the recognition-run selector and clustering availability.
-
-        选择按 run id 锚定（刷新后保持合理当前选择）；无运行时按钮禁用并
-        给出明确空态文案。
-        """
-        selected = self.selected_recognition_run_id()
-        runs = self._list_recognition_runs.execute()
-        self._cluster_run_combo.blockSignals(True)
-        self._cluster_run_combo.clear()
-        for run in runs:
-            self._cluster_run_combo.addItem(
-                text.CLUSTER_PAGE_RUN_ENTRY.format(
-                    created_at=run.created_at.strftime("%Y-%m-%d %H:%M")
-                    if run.created_at is not None else "—",
-                    status=text.cluster_run_status_label(run.status),
-                    faces=run.face_count,
-                ),
-                run.id,
-            )
-        self._cluster_run_combo.blockSignals(False)
-        if selected is not None:
-            # findData 对值相等但非同一实例的 UUID 不可靠（QVariant 比较），
-            # 这里用值扫描保持刷新后的当前选择。
-            for index in range(self._cluster_run_combo.count()):
-                if self._cluster_run_combo.itemData(index) == selected:
-                    self._cluster_run_combo.setCurrentIndex(index)
-                    break
-        self._render_cluster_availability()
-
-    def _render_cluster_availability(self) -> None:
-        """Enable the run button on a selected run; results need a generation."""
-        run_id = self.selected_recognition_run_id()
-        has_results = False
-        if run_id is not None:
-            has_results = bool(self._cluster_results.list_cluster_runs(run_id))
-        self._cluster_run_button.setEnabled(not self._busy and run_id is not None)
-        self._cluster_results_button.setEnabled(has_results)
-        # 批次级删除入口：无选中运行 / 服务未注入时禁用（不静默无响应）。
-        self._delete_run_record_button.setEnabled(
-            not self._busy and run_id is not None and self._delete_run_record is not None
-        )
-        self._cluster_hint.setText(
-            "" if run_id is not None else text.CLUSTER_PAGE_NO_RUNS
-        )
-
-    def selected_recognition_run_id(self) -> UUID | None:
-        """Return the recognition run id behind the selector, or ``None``."""
-        data = self._cluster_run_combo.currentData()
-        return data if isinstance(data, UUID) else None
-
-    def selected_source_batch_id(self) -> UUID | None:
-        """Return the roster batch filter's id（追加轮 28：建议生成的人员侧范围）.
-
-        「全部批次」视图（未选具体批次）返回 ``None``——建议生成回退全库
-        名单口径。
-        """
-        return self._batch_filter
-
-    def _selected_run_label(self) -> str:
-        """Return the selected run's readable label（对话框标题与披露用）."""
-        index = self._cluster_run_combo.currentIndex()
-        if index < 0:
-            return "—"
-        return self._cluster_run_combo.itemText(index)
-
-    def _on_delete_run_record_clicked(self) -> None:
-        """删除该识别运行的残留记录（批次删除功能 C，追加轮 21）。"""
-        run_id = self.selected_recognition_run_id()
-        if self._busy or run_id is None or self._delete_run_record is None:
-            return
-        dialog = RunRecordDeletionDialog(
-            self._delete_run_record, run_id, self._selected_run_label(), parent=self,
-        )
-        if not dialog.exec():
-            return
-        logger.info("People page deleted one recognition run's residual record")
-        self._after_mutation(dialog.last_message())
-
-    def _on_cluster_run_changed(self, _index: int) -> None:
-        """P4：识别运行选择变化 → 锚点变化 → 标记/统计联动（批次筛选不联动）。"""
-        self._load_match_marks()
-        self._render_rows()
-        self._render_cluster_availability()
         self._refresh_stats()
 
     # ── Shared helpers ──────────────────────────────────────────────────

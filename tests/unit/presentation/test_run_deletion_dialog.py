@@ -328,36 +328,64 @@ def _page(tmp_path: Path):
         assignment_repository=repositories.cluster_assignments,
         sample_repository=repositories.person_face_samples,
     )
-    delete_run_record = DeleteRunRecordService(
-        repositories.recognition_runs, repositories.face_observations,
-        repositories.face_clusters, repositories.cluster_assignments,
-        repositories.calibration_annotations,
-    )
     page = PeopleAdminPage(
         ManagePeopleService(repositories.people, repositories.import_batches),
         ListPersonsService(repositories.people),
         delete_person,
-        ListRecognitionRunsService(repositories.recognition_runs),
-        ClusterResultsService(
-            repositories.recognition_runs,
-            repositories.face_observations,
-            repositories.face_clusters,
-        ),
         RosterClusterStatsService(
             repositories.face_clusters,
             repositories.face_observations,
             repositories.cluster_assignments,
         ),
-        delete_run_record=delete_run_record,
     )
     return page, repositories
 
 
-def test_page_run_delete_buttons_disabled_without_runs(qtbot, tmp_path) -> None:
-    """无运行时两个删除入口禁用（不静默无响应）。"""
-    page, _repos = _page(tmp_path)
+def _data_page(tmp_path: Path):
+    """数据中心页（Owner 2026-11-22 迁移主线·阶段 2）：记录清理入口所在页。"""
+    from unittest.mock import Mock
+
+    from photo_archiver.presentation.controllers.data_center_controller import (
+        DataCenterController,
+    )
+    from photo_archiver.presentation.views.data_processing_page import (
+        DataProcessingPage,
+    )
+
+    repositories = build_sqlite_repositories(tmp_path / "run_delete_data_page.db")
+    delete_run_record = DeleteRunRecordService(
+        repositories.recognition_runs, repositories.face_observations,
+        repositories.face_clusters, repositories.cluster_assignments,
+        repositories.calibration_annotations,
+    )
+    controller = DataCenterController(
+        cluster_results=ClusterResultsService(
+            repositories.recognition_runs,
+            repositories.face_observations,
+            repositories.face_clusters,
+        ),
+        folder_export=Mock(),
+        list_recognition_runs=ListRecognitionRunsService(
+            repositories.recognition_runs,
+        ),
+    )
+    page = DataProcessingPage(controller, None, delete_run_record=delete_run_record)
+    return page, repositories
+
+
+def test_data_page_run_delete_button_disabled_without_runs(qtbot, tmp_path) -> None:
+    """无特征数据时删除入口禁用；有运行且服务注入后可用（不静默无响应）。"""
+    page, repositories = _data_page(tmp_path)
     qtbot.addWidget(page)
     assert page._delete_run_record_button.isEnabled() is False
+    assert page._cluster_run_button.isEnabled() is False
+
+    from photo_archiver.domain import RecognitionRun
+
+    repositories.recognition_runs.add_run(RecognitionRun(parameters={}))
+    page.refresh_clustering()
+    assert page._cluster_run_button.isEnabled() is True
+    assert page._delete_run_record_button.isEnabled() is True
 
 
 def test_page_batch_label_carries_time_and_status(qtbot, tmp_path) -> None:

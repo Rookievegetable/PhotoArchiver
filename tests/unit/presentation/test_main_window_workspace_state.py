@@ -325,21 +325,9 @@ def test_people_import_picker_uses_preferred_import_root(workspace, monkeypatch)
     assert picker.call_args.args[2] == str(import_root)
 
 
-def test_cluster_export_picker_uses_preferred_export_root(workspace, monkeypatch):
-    window = workspace.window
-    export_root = workspace.root / "exports"
-    monkeypatch.setattr(
-        window._settings_controller,
-        "load",
-        lambda: SimpleNamespace(default_export_path=export_root),
-    )
-    window._data_processing_page._clusters = [SimpleNamespace(photo_count=1)]
-    picker = Mock(return_value="")
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", picker)
-
-    window._on_data_export_clicked()
-
-    assert picker.call_args.args[2] == str(export_root)
+# Owner 2026-11-22（迁移主线·阶段 2）：数据处理中心页内导出入口撤除（簇导出
+# 职责并入数据工具）——preferred-root 语义由 test_export_ui_wiring 的
+# ClusterExportDialog 流程覆盖，数据中心侧用例随之退役。
 
 
 def test_feature_next_button_routes_to_folder_picker(workspace, monkeypatch, qtbot):
@@ -377,8 +365,8 @@ def test_next_button_invokes_decorated_dialog_handler_after_idle_and_refreshes(
         workspace.state.value = READY
         return 1
 
-    # 2.9.16：review 路由（终审语义）导航到「人员与分组」（行 1，页面栈 2）
-    # ——审批队列已随审核中心退役，终审动作在配对页完成。
+    # 2.9.16：review 路由（终审语义）导航到数据处理中心（Owner 2026-11-22
+    # 迁移主线·阶段 2：终审动作迁至数据处理中心，导航行 3/页面栈 3）。
     reservation = window._task_coordinator.reserve("busy")
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     assert calls == []
@@ -387,13 +375,12 @@ def test_next_button_invokes_decorated_dialog_handler_after_idle_and_refreshes(
     workspace.query.reset_mock()
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     if route == "review":
-        assert window._pages.currentIndex() == 2  # 人员与分组（页面栈 2）
-        assert window._nav_list.currentRow() == 1
-        assert window._people_admin_page._tabs.currentIndex() == 1  # 直达聚类/终审
-        # 原模态 execute() 内的状态翻转（PENDING→READY）由这里等价复现，
-        # 使随后的动作恢复断言与既有基线保持同一。
-        workspace.state.value = READY
-        window._refresh_workspace_state()
+        assert window._pages.currentIndex() == 3  # 数据处理中心（页面栈 3）
+        assert window._nav_list.currentRow() == 3
+    # 原模态 execute() 内的状态翻转（PENDING→READY）由这里等价复现，
+    # 使随后的动作恢复断言与既有基线保持同一。
+    workspace.state.value = READY
+    window._refresh_workspace_state()
     assert window._scan_action.isEnabled()
     assert window._archive_action.isEnabled()
 

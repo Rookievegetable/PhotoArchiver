@@ -127,9 +127,8 @@ STATUS_IMPORT_CONFIRM_WORKER = "导入确认已提交后台执行，完成后显
 # ---- 人员与分组页（人员导入重设计 阶段 B） ----
 # 参考图 A1/A2 页头（2026-10-30 视觉对齐；非破坏性新增键；原 hint 语义保留）。
 PEOPLE_PAGE_TITLE = "人员与分组"
-PEOPLE_PAGE_SUBTITLE = "管理人员信息、分组关系，并进行批次与聚类操作。"
+PEOPLE_PAGE_SUBTITLE = "管理人员信息与分组关系，按批次查看与调整名单顺序。"
 PEOPLE_PAGE_ROSTER_TAB = "人员名单"
-PEOPLE_PAGE_CLUSTER_TAB = "聚类与终审"
 PEOPLE_PAGE_STATS_EXPAND = "展开统计"
 PEOPLE_PAGE_STATS_COLLAPSE = "收起统计"
 # 参考图 B4「⋯ 更多 ▾」收纳按钮（决策项 #5 按图推翻）。
@@ -361,25 +360,25 @@ DATA_CENTER_REFRESH_BUTTON = "刷新"
 DATA_CENTER_ERROR_TITLE = "数据处理中心暂时无法读取"
 DATA_CENTER_ERROR_DETAIL = "读取聚类数据时出现问题，请重试。详细信息：{detail}"
 DATA_CENTER_RETRY_BUTTON = "重试"
-DATA_CENTER_EXPORT_BUTTON = "导出全部簇"
-DATA_CENTER_EXPORT_BUTTON_COUNTED = "导出全部簇（{count} 张）"
-DATA_CENTER_EMPTY_TITLE = "尚无人工终审通过的簇"
+# Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：聚类卡迁入本页——空态
+# 改为页内引导（选择特征数据运行聚类），不再外跳人员页。
+DATA_CENTER_EMPTY_TITLE = "暂无可展示的簇"
 DATA_CENTER_EMPTY_DETAIL = (
-    "在「人员与分组」页完成配对终审（确认/指派人员）后，"
-    "这里会按文件夹列出可导出的簇。"
+    "选择上方特征数据并点击「运行人脸聚类」开始；聚类完成后在「查看聚类结果」"
+    "中完成配对终审，通过的簇在此浏览，并可在「数据工具 · 导出数据」导出。"
 )
-DATA_CENTER_EMPTY_ACTION = "前往人员与分组"
-DATA_CENTER_EMPTY_TEXT = DATA_CENTER_EMPTY_TITLE + "。\n" + DATA_CENTER_EMPTY_DETAIL
+# 人员名单下拉（阶段 2：聚类界面支持选择名单口径——全部名单或指定导入批次）。
+DATA_CENTER_ROSTER_LABEL = "人员名单"
+DATA_CENTER_ROSTER_ALL = "全部名单"
 # 两级浏览（Owner 2026-11-04：先分组后照片；点缩略图看高清）。
 DATA_CENTER_CLUSTER_NAME = "簇{ordinal:02d} {person}"
 DATA_CENTER_CLUSTER_NAME_UNNAMED = "簇{ordinal:02d}"
 DATA_CENTER_CLUSTER_PHOTOS = "{count} 张照片"
 DATA_CENTER_BACK_BUTTON = "‹ 返回分组"
 DATA_CENTER_CLUSTER_EMPTY = "该簇没有可展示的照片。"
-DATA_CENTER_EXPORT_PICK_TITLE = "选择导出目录"
+# 簇导出职责并入数据工具（阶段 2）：摘要弹窗仍由窗口在导出终态呈现。
 DATA_CENTER_EXPORT_SUMMARY_TITLE = "簇导出结果"
 DATA_CENTER_EXPORT_SUMMARY = "簇导出完成：成功 {exported} 张，跳过 {skipped} 张，失败 {failed} 张。"
-DATA_CENTER_EXPORT_NOTHING = "当前代际没有可导出的已终审簇。"
 # ---- 数据工具 · 聚类数据导出（Owner 2026-11-22：代际选择＋目标文件夹） ----
 CLUSTER_EXPORT_DIALOG_TITLE = "导出已审核聚类数据"
 CLUSTER_EXPORT_GENERATION_LABEL = "聚类代际："
@@ -392,7 +391,7 @@ CLUSTER_EXPORT_TARGET_PLACEHOLDER = "请选择用于存放人员照片文件夹�
 CLUSTER_EXPORT_SELECT_TITLE = "选择聚类数据导出目录"
 CLUSTER_EXPORT_SUMMARY = "已选中 {clusters} 个终审簇 · {photos} 张照片。"
 CLUSTER_EXPORT_EMPTY = "该代际暂无人工终审通过的簇。"
-CLUSTER_EXPORT_NO_RUNS = "尚无聚类代际；请先在「人员与分组」完成聚类。"
+CLUSTER_EXPORT_NO_RUNS = "尚无聚类代际；请先在「数据处理中心」完成聚类。"
 CLUSTER_EXPORT_LOAD_FAILED = "读取聚类代际失败：{detail}"
 CLUSTER_EXPORT_NO_PATH_TITLE = "未选择导出目录"
 CLUSTER_EXPORT_NO_PATH_MESSAGE = "请选择导出目标文件夹。"
@@ -538,10 +537,13 @@ CLUSTER_PAGE_GROUP = "人脸聚类"
 CLUSTER_PAGE_RUN_LABEL = "特征数据"
 CLUSTER_PAGE_RUN_BUTTON = "运行人脸聚类"
 CLUSTER_PAGE_RESULTS_BUTTON = "查看聚类结果"
+# Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：提示语随功能迁移改写——
+# 聚类用所选特征数据 + 所选人员名单口径生成配对建议；正式归属仍需人工终审。
 CLUSTER_PAGE_HINT = (
-    "聚类只使用上方选定的特征数据（照片批次）的特征，只读已有检测数据，"
-    "不重新识别，也不会产生人员归属（人员配对属后续阶段）。重新运行会生成"
-    "新的聚类代际，历史结果保留。"
+    "聚类只使用上方选定的特征数据（照片批次）的特征，只读已有检测数据，不重新"
+    "识别；运行完成后按上方选定的人员名单（全部名单或指定导入批次）与照片批次"
+    "生成配对建议——正式归属须经人工终审确认。重新运行会生成新的聚类代际，"
+    "历史结果保留。"
 )
 CLUSTER_PAGE_RUN_ENTRY = "{created_at} · {status} · {faces} 张脸"
 CLUSTER_PAGE_NO_RUNS = "尚无特征数据；请先扫描文件夹（扫描时自动提取特征）。"
@@ -861,11 +863,12 @@ SCAN_ANALYZE_NOTHING_PENDING = "无待提取特征的照片（增量集为空）
 SCAN_ANALYZE_CANCELLED_NOTE = "特征提取已在取消请求后跳过。"
 
 WORKSPACE_ROOT_UNAVAILABLE = "归档根目录未配置或不可用；请前往「设置」选择可写目录。"
-WORKSPACE_ARCHIVE_EMPTY = "暂无可归档照片；请在「人员与分组」页完成配对终审。已归档照片不会重复归档。"
+# Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：终审动作所在页改为数据处理中心。
+WORKSPACE_ARCHIVE_EMPTY = "暂无可归档照片；请在「数据处理中心」完成配对终审。已归档照片不会重复归档。"
 WORKSPACE_ARCHIVE_READY = "有 {count} 张照片可归档；选中照片时仅归档选区。"
 WORKSPACE_NEXT_IMPORT = "下一步：导入人员"
 WORKSPACE_NEXT_SCAN = "扫描文件夹（登记并提取特征）"
-WORKSPACE_NEXT_REVIEW = "前往人员与分组（完成终审）"
+WORKSPACE_NEXT_REVIEW = "前往数据处理中心（完成终审）"
 WORKSPACE_NEXT_ARCHIVE = "开始归档"
 WORKSPACE_NEXT_SETTINGS = "前往归档设置"
 WORKSPACE_NEXT_MODEL = "查看模型配置说明"

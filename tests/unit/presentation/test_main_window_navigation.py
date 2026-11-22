@@ -318,14 +318,15 @@ def test_longest_navigation_label_fits_rail_content_width(nav) -> None:
     assert required <= window._nav_list.width()
 
 
-def test_data_center_empty_state_routes_to_clustering_tab(nav) -> None:
+def test_review_next_step_routes_to_data_processing_center(nav) -> None:
+    """Owner 2026-11-22（迁移主线·阶段 2）：「review」下一步直达数据处理
+    中心（聚类与终审所在页，导航行 3）。"""
     window = nav.window
 
-    window._show_cluster_review()
+    window._show_data_processing()
 
-    assert window._nav_list.currentRow() == 1
-    assert window._pages.currentIndex() == 2
-    assert window._people_admin_page._tabs.currentIndex() == 1
+    assert window._nav_list.currentRow() == 3
+    assert window._pages.currentIndex() == 3
 
 
 def test_main_window_keeps_requested_1200px_width(nav, qtbot) -> None:

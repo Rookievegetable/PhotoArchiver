@@ -111,11 +111,11 @@ def _completed_run() -> FaceClusterRun:
 
 def test_cluster_button_submits_selected_run_and_locks_entry(qtbot, tmp_path, monkeypatch) -> None:
     window = _make_window(qtbot, tmp_path, monkeypatch)
-    run_id = window._people_admin_page.selected_recognition_run_id()
+    run_id = window._data_processing_page.selected_recognition_run_id()
     calls, runnable = _stub_start(window, monkeypatch)
     _stub_range_dialog(window, monkeypatch)
 
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
 
     assert calls == [run_id]
     assert window._cancel_action.isEnabled() is True
@@ -125,10 +125,10 @@ def test_cluster_button_submits_selected_run_and_locks_entry(qtbot, tmp_path, mo
 def test_cluster_button_without_run_shows_hint_and_does_not_submit(qtbot, tmp_path, monkeypatch) -> None:
     window = _make_window(qtbot, tmp_path, monkeypatch)
     # 清空运行选择器：页面按钮本会禁用，窗口仍是权威第二道门。
-    monkeypatch.setattr(window._people_admin_page, "selected_recognition_run_id", lambda: None)
+    monkeypatch.setattr(window._data_processing_page, "selected_recognition_run_id", lambda: None)
     calls, _ = _stub_start(window, monkeypatch)
 
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
 
     assert calls == []
     assert "尚无特征数据" in window._status_label.text()
@@ -138,10 +138,10 @@ def test_cluster_completed_refreshes_page_and_carries_summary(qtbot, tmp_path, m
     window = _make_window(qtbot, tmp_path, monkeypatch)
     calls, runnable = _stub_start(window, monkeypatch)
     _stub_range_dialog(window, monkeypatch)
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
     refreshed: list[int] = []
     monkeypatch.setattr(
-        window._people_admin_page, "refresh_clustering",
+        window._data_processing_page, "refresh_clustering",
         lambda: refreshed.append(1),
     )
 
@@ -188,7 +188,7 @@ def test_cluster_completed_auto_generates_suggestions_with_roster(
     window._context.repositories.people.add(Person(name="曹裔文"))
     calls, runnable = _stub_start(window, monkeypatch)
     _stub_range_dialog(window, monkeypatch)
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
     suggest_calls = _stub_suggest(window, monkeypatch)
     cluster_run = _completed_run()
 
@@ -206,7 +206,7 @@ def test_cluster_completed_skips_suggestions_with_empty_roster(
     window = _make_window(qtbot, tmp_path, monkeypatch)
     calls, runnable = _stub_start(window, monkeypatch)
     _stub_range_dialog(window, monkeypatch)
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
     suggest_calls = _stub_suggest(window, monkeypatch)
 
     runnable.signals.completed.emit(TaskCompleted(TASK, "task_1", _completed_run()))
@@ -224,11 +224,11 @@ def test_cluster_completed_suggest_failure_does_not_break_terminal(
     window._context.repositories.people.add(Person(name="某人"))
     calls, runnable = _stub_start(window, monkeypatch)
     _stub_range_dialog(window, monkeypatch)
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
     _stub_suggest(window, monkeypatch, error=RuntimeError("建议链路炸了"))
     refreshed: list[int] = []
     monkeypatch.setattr(
-        window._people_admin_page, "refresh_clustering",
+        window._data_processing_page, "refresh_clustering",
         lambda: refreshed.append(1),
     )
 
@@ -245,10 +245,10 @@ def test_cluster_failed_and_cancelled_refresh_page(qtbot, tmp_path, monkeypatch)
     window = _make_window(qtbot, tmp_path, monkeypatch)
     calls, runnable = _stub_start(window, monkeypatch)
     _stub_range_dialog(window, monkeypatch)
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
     refreshed: list[int] = []
     monkeypatch.setattr(
-        window._people_admin_page, "refresh_clustering",
+        window._data_processing_page, "refresh_clustering",
         lambda: refreshed.append(1),
     )
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: 0))
@@ -257,7 +257,7 @@ def test_cluster_failed_and_cancelled_refresh_page(qtbot, tmp_path, monkeypatch)
     assert refreshed == [1]
     assert "失败" in window._status_label.text()
 
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
     runnable.signals.cancelled.emit(TaskCancelled(TASK, "task_1", "stop"))
     assert refreshed == [1, 1]
     assert "已取消" in window._status_label.text()
@@ -267,7 +267,7 @@ def test_cluster_progress_streams_and_cancel_forwards(qtbot, tmp_path, monkeypat
     window = _make_window(qtbot, tmp_path, monkeypatch)
     calls, runnable = _stub_start(window, monkeypatch)
     _stub_range_dialog(window, monkeypatch)
-    window._people_admin_page._cluster_run_button.click()
+    window._data_processing_page._cluster_run_button.click()
 
     runnable.signals.progress.emit(TaskProgress(TASK, "task_1", message="m", current=3, total=9))
     assert window._progress.value() == 33
@@ -281,13 +281,13 @@ def test_results_button_opens_readonly_dialog(qtbot, tmp_path, monkeypatch) -> N
     # 结果按钮仅在已有聚类代际时可用（页面空态语义）。
     from photo_archiver.domain import FaceClusterRun as _Run
 
-    run_id = window._people_admin_page.selected_recognition_run_id()
+    run_id = window._data_processing_page.selected_recognition_run_id()
     cluster_run = _Run(recognition_run_id=run_id, algorithm_version="v1")
     window._context.repositories.face_clusters.add_cluster_run(cluster_run)
     cluster_run.start()
     cluster_run.complete(1, 2, 0)
-    window._people_admin_page.refresh_clustering()
-    assert window._people_admin_page._cluster_results_button.isEnabled()
+    window._data_processing_page.refresh_clustering()
+    assert window._data_processing_page._cluster_results_button.isEnabled()
 
     opened: list[int] = []
     monkeypatch.setattr(
@@ -295,7 +295,7 @@ def test_results_button_opens_readonly_dialog(qtbot, tmp_path, monkeypatch) -> N
         lambda *a, **k: opened.append(1) or Mock(exec=Mock(return_value=0)),
     )
 
-    window._people_admin_page._cluster_results_button.click()
+    window._data_processing_page._cluster_results_button.click()
 
     assert opened == [1]
 
@@ -303,7 +303,7 @@ def test_results_button_opens_readonly_dialog(qtbot, tmp_path, monkeypatch) -> N
 def test_pairing_workbench_entry_is_removed(qtbot, tmp_path, monkeypatch) -> None:
     """界面优化 §5.6：独立配对工作台入口全部移除（含页面按钮与信号）。"""
     window = _make_window(qtbot, tmp_path, monkeypatch)
-    page = window._people_admin_page
+    page = window._data_processing_page
     assert not hasattr(page, "_pairing_button")
     assert not hasattr(page, "pairing_workbench_requested")
     assert not hasattr(module, "PairingWorkbenchDialog")
