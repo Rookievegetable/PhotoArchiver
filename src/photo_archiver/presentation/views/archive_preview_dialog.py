@@ -7,11 +7,17 @@ Batch 6（安全表达）：预览首行声明本次范围（全部已通过 / �
 逐条列出前若干"源 → 目标"样本，冲突策略附带后果解释，试运行默认勾选
 （owner 决策：首次归档默认不写盘），确认按钮随模式显示"执行试运行"或
 "开始归档"——正式写入永远不是通用 OK。
+
+可达性修复：逐人员明细不再逐行撑开 QFormLayout（几十人时会把冲突
+策略/试运行/确认取消按钮推出屏幕），改为定高滚动列表；全部可滚动内容
+放入 QScrollArea，按钮盒固定在滚动区之外，任何屏幕高度下主确认区都
+可达。对话框最大高度按 screen.availableGeometry() 收敛。
 """
 
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,6 +26,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QListWidget,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -54,6 +61,15 @@ from photo_archiver.presentation.visual_style import (
 # complete truth (the executor reports every item's outcome).
 _SAMPLE_LIMIT = 8
 
+# Per-person breakdown rows become a scrolling list with the same height
+# budget as the samples: dozens of persons must never push the conflict
+# strategy / dry-run / confirm buttons off-screen.
+_PERSON_LIST_MAX_HEIGHT = 120
+
+# Even on pathologically short screens the dialog never collapses below a
+# usable height (the scroll area absorbs the pressure, not the buttons).
+_MIN_DIALOG_HEIGHT = 420
+
 
 class ArchivePreviewDialog(QDialog):
     """Show an ArchivePlan preview and collect conflict-strategy + dry-run confirmation."""
@@ -81,10 +97,24 @@ class ArchivePreviewDialog(QDialog):
         self._archive_root = archive_root
         self._selected_count = selected_count
         self._build_ui()
+        self._apply_screen_height_cap()
 
     def _build_ui(self) -> None:
         """Lay out scope, plan summary, samples, strategy, dry-run and buttons."""
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+
+        # Everything scrollable lives in one content widget; the button box
+        # stays outside the scroll area so the confirm/cancel pair is always
+        # reachable, no matter how long the plan breakdown is.
+        content = QWidget(self)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
         form = QFormLayout()
         layout.addLayout(form)
 
@@ -99,14 +129,25 @@ class ArchivePreviewDialog(QDialog):
         form.addRow(ARCHIVE_PREVIEW_SKIPPED, QLabel(str(self._plan.skipped_count), self))
 
         # Per-person breakdown so the user can sanity-check the plan shape.
+        # A capped, internally scrolling list (not one form row per person):
+        # dozens of persons must not push the confirmation area off-screen.
         by_person: dict[str, int] = {}
         for item in self._plan.items:
             by_person[item.person_name] = by_person.get(item.person_name, 0) + 1
+        self._person_list = QListWidget(self)
         for person_name, count in by_person.items():
-            form.addRow(
-                f"  {person_name}:",
-                QLabel(ARCHIVE_PREVIEW_PERSON_PHOTOS.format(count=count), self),
+            self._person_list.addItem(
+                f"{person_name}: "
+                + ARCHIVE_PREVIEW_PERSON_PHOTOS.format(count=count),
             )
+        self._person_list.setSelectionMode(
+            QListWidget.SelectionMode.NoSelection,
+        )
+        self._person_list.setMaximumHeight(_PERSON_LIST_MAX_HEIGHT)
+        self._person_list.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded,
+        )
+        form.addRow(self._person_list)
 
         # Source → destination samples (Batch 6): a bounded, side-effect-free
         # peek at where files will land. ArchivePath.resolve() is pure.
@@ -157,8 +198,20 @@ class ArchivePreviewDialog(QDialog):
         self._accept_button = self._buttons.button(QDialogButtonBox.StandardButton.Ok)
         self._buttons.accepted.connect(self.accept)
         self._buttons.rejected.connect(self.reject)
-        layout.addWidget(self._buttons)
+        outer.addWidget(self._buttons)
         self._update_accept_label()
+
+    def _apply_screen_height_cap(self) -> None:
+        """Cap the dialog at the screen's available geometry height.
+
+        A wall of per-person detail must never grow past what the user's
+        screen can show; the inner scroll areas absorb the overflow while the
+        button box stays pinned at the bottom.
+        """
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            available_height = screen.availableGeometry().height()
+            self.setMaximumHeight(max(available_height, _MIN_DIALOG_HEIGHT))
 
     def _current_strategy_hint(self) -> str:
         """Return the consequence explanation for the selected strategy."""

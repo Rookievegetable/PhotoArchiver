@@ -56,6 +56,11 @@ def controller():
     double.list_runs.return_value = []
     double.list_approved_clusters.return_value = []
     double.photo_for.side_effect = lambda photo_id: None
+    double.photos_for.side_effect = lambda photo_ids: [
+        photo
+        for photo_id in photo_ids
+        if (photo := double.photo_for(photo_id)) is not None
+    ]
     return double
 
 
@@ -133,6 +138,7 @@ def test_click_group_opens_thumbnail_wall(page, controller, photo_services):
     assert "簇03" in page._cluster_title.text() and "2 张照片" in page._cluster_title.text()
     assert photo_services.status_badges.call_count == 1
     assert photo_services.load_thumbnail.call_count == 2
+    assert controller.photos_for.call_count == 1  # 组内实体批量解析，不逐张查库
 
 
 def test_group_double_activation_does_not_reload_after_click(page, controller, photo_services):

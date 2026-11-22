@@ -74,6 +74,26 @@ def test_set_thumbnail_for_unknown_photo_id_is_noop() -> None:
     model.set_thumbnail(uuid4(), Path("/cache/x.jpg"))
 
 
+def test_set_thumbnail_uses_photo_id_row_map(qtbot) -> None:
+    """缩略图回写走 id→row 映射，长列表不再 O(N) 全表扫描。"""
+    model = PhotoListModel()
+    photos = [_make_photo(f"{index:04d}.jpg") for index in range(500)]
+    model.load_photos(photos)
+    assert model._row_by_photo_id == {
+        photo.id: row for row, photo in enumerate(photos)
+    }
+
+    changed: list[tuple[int, int]] = []
+    model.dataChanged.connect(lambda first, last, _roles: changed.append(
+        (first.row(), last.row()),
+    ))
+    thumbnail = Path("/cache/0249.jpg")
+    model.set_thumbnail(photos[249].id, thumbnail)
+
+    assert changed == [(249, 249)]
+    assert model.index(249, 0).data(THUMBNAIL_ROLE) == thumbnail
+
+
 def test_data_for_invalid_row_returns_none() -> None:
     """data() for an out-of-range row returns None per QAIM convention."""
     from PySide6.QtCore import Qt

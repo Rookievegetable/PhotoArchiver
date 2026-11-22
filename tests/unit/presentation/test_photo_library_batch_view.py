@@ -91,3 +91,21 @@ def test_library_batch_combo_survives_refresh(qtbot, tmp_path: Path) -> None:
     assert window._library_run_combo.currentIndex() == 1
     assert window._library_run_filter_id == run.id
     assert window._library_run_combo.count() == 2
+
+
+def test_deleted_run_resets_invisible_batch_filter(qtbot, tmp_path: Path) -> None:
+    """当前批次记录被删除后，下拉回落「全部照片」且内部过滤同步清空。"""
+    context, run, _photos = _seed(tmp_path)
+    window = MainWindow(context)
+    qtbot.addWidget(window)
+    window._library_run_combo.setCurrentIndex(1)
+    assert window._library_run_filter_id == run.id
+
+    context.repositories.recognition_runs.remove_run(run.id)
+    window._refresh_library_runs()
+
+    assert window._library_run_combo.currentData() is None
+    assert window._library_run_filter_id is None
+    assert not window._library_delete_run_button.isEnabled()
+    window._refresh_photo_list()
+    assert window._photo_list_model.rowCount() == 2

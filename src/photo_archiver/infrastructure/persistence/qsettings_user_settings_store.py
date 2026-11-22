@@ -123,6 +123,35 @@ class QSettingsUserSettingsStore(UserSettingsStore):
             max_workers=workers,
         )
 
+    def is_explicitly_set(self, field_name: str) -> bool:
+        """Return whether the user ever persisted an explicit value for ``field_name``.
+
+        Reads the ``__set`` sibling key recorded by :meth:`save` so an explicit
+        user choice equal to the dataclass default is reported as set (review
+        fix: equality-with-default cannot distinguish the two states). Only the
+        scalar fields with a system-level fallback (``match_threshold`` /
+        ``max_workers``) carry a ``__set`` key; any other field name delegates
+        to the port's default value-vs-default heuristic.
+
+        Args:
+            field_name: ``UserPreferences`` attribute name to query.
+
+        Returns:
+            True when the ``__set`` sibling key exists and is truthy for the
+            two scalar fields; the default heuristic result otherwise.
+        """
+        set_key = {
+            "match_threshold": _KEY_MATCH_THRESHOLD_SET,
+            "max_workers": _KEY_MAX_WORKERS_SET,
+        }.get(field_name)
+        if set_key is None:
+            return super().is_explicitly_set(field_name)
+        self._settings.beginGroup(_GROUP_PREFIX)
+        try:
+            return bool(self._settings.value(set_key, defaultValue=False, type=bool))
+        finally:
+            self._settings.endGroup()
+
     def save(self, preferences: UserPreferences) -> None:
         """Persist every preference field under the ``user_preferences`` group."""
         self._settings.beginGroup(_GROUP_PREFIX)

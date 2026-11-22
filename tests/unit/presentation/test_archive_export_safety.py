@@ -5,6 +5,10 @@ where sample files will land, default to dry-run (owner decision) and label
 the confirm button with what it actually starts. The missing-root flow must
 lead to settings, not just an error. Destructive confirmations keep default
 focus on cancel and honestly state that the UI offers no undo.
+
+Reachability: the per-person breakdown must live in a capped scrolling list
+(not unbounded form rows) so dozens of persons never push the conflict
+strategy / dry-run / confirm buttons off-screen.
 """
 
 from pathlib import Path
@@ -17,7 +21,14 @@ import pytest
 pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QDialogButtonBox, QLabel
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialogButtonBox,
+    QLabel,
+    QListWidget,
+    QScrollArea,
+)
 
 from photo_archiver.application.dtos import ArchivePlan, ArchivePlanItem
 from photo_archiver.domain import ArchivePath
@@ -48,6 +59,38 @@ def _plan(count: int) -> ArchivePlan:
         for i in range(count)
     )
     return ArchivePlan(items=items, skipped_count=1)
+
+
+def _multi_person_plan(persons: int, photos_each: int) -> ArchivePlan:
+    """Plan spreading ``persons * photos_each`` items evenly over ``persons``."""
+    items = []
+    for p in range(persons):
+        for i in range(photos_each):
+            items.append(
+                ArchivePlanItem(
+                    photo_id=uuid4(),
+                    source_path=Path(f"photos/p{p}_{i}.jpg"),
+                    target_path=ArchivePath(
+                        archive_root=str(Path("D:/archive")),
+                        person_name=f"Person{p:03d}",
+                        event_or_date="2024-05-01",
+                        original_name=f"p{p}_{i}.jpg",
+                    ),
+                    person_id=uuid4(),
+                    person_name=f"Person{p:03d}",
+                ),
+            )
+    return ArchivePlan(items=tuple(items), skipped_count=0)
+
+
+def _outside_any_scroll_area(widget) -> bool:  # noqa: ANN001
+    """True when no ancestor of ``widget`` is a QScrollArea."""
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QScrollArea):
+            return False
+        parent = parent.parentWidget()
+    return True
 
 
 def _preview_dto(photo_count=2, recognition_count=3, archive_count=1, missing_count=0):
@@ -118,6 +161,78 @@ def test_conflict_strategy_hint_states_consequences(qtbot) -> None:
     overwrite_index = dialog._strategy_combo.findData("overwrite")
     dialog._strategy_combo.setCurrentIndex(overwrite_index)
     assert hint.text() == text.ARCHIVE_CONFLICT_HINTS["overwrite"]
+
+
+# ── Archive preview reachability (per-person breakdown must scroll) ─────────
+
+
+def test_person_breakdown_is_capped_scrolling_list(qtbot) -> None:
+    """Dozens of persons collapse into one bounded scrolling list, not form rows."""
+    dialog = ArchivePreviewDialog(_multi_person_plan(40, 3), Path("D:/archive"))
+    qtbot.addWidget(dialog)
+    dialog.show()
+
+    person_list = dialog._person_list
+    assert isinstance(person_list, QListWidget)
+    assert person_list.count() == 40  # one row per person, all present
+    assert person_list.maximumHeight() <= 120  # capped height budget
+    texts = [person_list.item(i).text() for i in range(person_list.count())]
+    assert all(f"Person{p:03d}" in texts[p] for p in range(40))
+    assert text.ARCHIVE_PREVIEW_PERSON_PHOTOS.format(count=3) in texts[0]
+    # Internally scrollable, not selectable decoration.
+    assert (
+        person_list.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+    )
+
+
+def test_person_breakdown_counts_match_plan(qtbot) -> None:
+    """Row text carries each person's item count from the plan."""
+    dialog = ArchivePreviewDialog(_multi_person_plan(3, 5), Path("D:/archive"))
+    qtbot.addWidget(dialog)
+
+    person_list = dialog._person_list
+    texts = [person_list.item(i).text() for i in range(person_list.count())]
+    assert texts == [
+        f"Person{p:03d}: " + text.ARCHIVE_PREVIEW_PERSON_PHOTOS.format(count=5)
+        for p in range(3)
+    ]
+
+
+def test_many_persons_keep_confirmation_area_visible(qtbot) -> None:
+    """With 60 persons the strategy / dry-run / buttons stay visible and reachable."""
+    dialog = ArchivePreviewDialog(_multi_person_plan(60, 3), Path("D:/archive"))
+    qtbot.addWidget(dialog)
+    dialog.show()
+
+    # Buttons stay outside the scroll area and on-screen.
+    for widget in (dialog._buttons, dialog._accept_button):
+        assert widget.isVisible()
+        assert _outside_any_scroll_area(widget)
+
+    # Decision controls remain visible (scrollable content, not clipped).
+    assert dialog._strategy_combo.isVisible()
+    assert dialog._dry_run_check.isVisible()
+
+    # The dialog never exceeds the screen's available geometry.
+    screen = dialog.screen() or QApplication.primaryScreen()
+    if screen is not None:
+        available = screen.availableGeometry().height()
+        assert dialog.maximumHeight() <= available
+        assert dialog.height() <= available
+
+
+def test_few_persons_dialog_still_renders_full_plan(qtbot) -> None:
+    """Small plans keep every section: scope, summary, person rows, samples."""
+    dialog = ArchivePreviewDialog(_multi_person_plan(2, 2), Path("D:/archive"))
+    qtbot.addWidget(dialog)
+    dialog.show()
+
+    assert dialog._person_list.count() == 2
+    labels = [w.text() for w in dialog.findChildren(QLabel)]
+    assert text.ARCHIVE_SCOPE_ALL in labels
+    assert text.ARCHIVE_SAMPLE_HEADER in labels
+    assert dialog.dry_run is True
+    assert dialog._accept_button.isVisible()
 
 
 # ── Missing archive root leads to settings (Batch 6) ────────────────────────

@@ -1,8 +1,9 @@
 """ClusterFolderExportService 测试 — 按簇文件夹导出（2.9.16）.
 
 契约：每簇一个文件夹（簇NN[_人名]，Windows 文件名净化）、照片复制不移动、
-目标已存在即跳过（幂等）、计划内撞名协商 .dup-N、快照缺失不入计划、
-逐项失败不中断整批、无 ArchiveRecord 写入。
+目标已存在即跳过（幂等）、计划内撞名协商 .dup-N（taken+磁盘双重冲突，
+IMG.dup-1.jpg/IMG.dup-2.jpg… 连号）、快照缺失不入计划、逐项失败不中断
+整批、无 ArchiveRecord 写入。
 """
 
 from pathlib import Path
@@ -118,6 +119,60 @@ def test_plan_negotiates_sibling_for_intra_plan_name_clash(service):
 
     targets = [item.target.name for item in plan.items]
     assert targets == ["IMG.jpg", "IMG.dup-1.jpg"]
+
+
+def test_plan_negotiates_three_same_named_photos_without_gap(service):
+    """同簇三张不同源同名照片：连号 IMG.dup-1/IMG.dup-2，绝不共用目标。
+
+    回归：旧协商只看磁盘、看不见计划内 taken，第三张照片重复拿到第二张的
+    ``IMG.dup-1.jpg``，执行期被幂等跳过而静默丢失。
+    """
+    view = _view(2, "李四", [
+        ApprovedClusterPhoto(photo_id=uuid4(), path=f"D:/lib/{part}/IMG.jpg")
+        for part in ("a", "b", "c")
+    ])
+
+    plan = service.plan(Path("D:/out"), [view])
+
+    targets = [item.target.name for item in plan.items]
+    assert targets == ["IMG.jpg", "IMG.dup-1.jpg", "IMG.dup-2.jpg"]
+    assert len(set(plan.items)) == 3
+
+
+def test_plan_negotiation_avoids_on_disk_conflicts(service, store):
+    """协商同时避开磁盘已占用：候选已存在 → 跳到下一个连号兄弟。"""
+    store.existing.add(Path("D:/out/簇02_李四/IMG.dup-1.jpg"))
+    view = _view(2, "李四", [
+        ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/a/IMG.jpg"),
+        ApprovedClusterPhoto(photo_id=uuid4(), path="D:/lib/b/IMG.jpg"),
+    ])
+
+    plan = service.plan(Path("D:/out"), [view])
+
+    assert [item.target.name for item in plan.items] == ["IMG.jpg", "IMG.dup-2.jpg"]
+
+
+def test_execute_exports_three_same_named_photos_uniquely(service, store, tmp_path):
+    """端到端：三张同名照片全部导出，目标互不相同（无一被跳过）。"""
+    sources = []
+    for index in range(3):
+        source = tmp_path / f"src{index}" / "IMG.jpg"
+        source.parent.mkdir()
+        source.write_bytes(b"data")
+        store.existing.add(source)
+        sources.append(source)
+    view = _view(0, "孙七", [
+        ApprovedClusterPhoto(photo_id=uuid4(), path=str(source))
+        for source in sources
+    ])
+    plan = service.plan(tmp_path / "out", [view])
+
+    result = service.execute(plan)
+
+    assert (result.exported, result.skipped, result.failed) == (3, 0, 0)
+    assert len({item.target for item in plan.items}) == 3
+    copied_targets = [target for _, target in store.copied]
+    assert len(set(copied_targets)) == 3
 
 
 def test_plan_skips_photos_without_snapshot(service):

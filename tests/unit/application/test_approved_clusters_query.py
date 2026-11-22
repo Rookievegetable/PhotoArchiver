@@ -2,7 +2,8 @@
 
 口径契约：仅最新决策行 ``status=confirmed``（人工终审）入选；
 ``suggested``/``auto_confirmed``（机器决策）与终态行不进；
-成员照片按 photo_id 去重、排除该代际被忽略照片。
+成员照片按 photo_id 去重、排除该代际被忽略照片、剔除快照缺失
+（空路径）的不可导出成员（与导出计划同一口径）。
 """
 
 from datetime import datetime
@@ -211,6 +212,31 @@ def test_photos_dedup_by_photo_id_and_ignore_ignored_generation_photos():
     view = views[0]
     assert view.photo_count == 1  # 合影去重为一张，被忽略照片剔除
     assert view.photos[0].path == "photos/合影.jpg"
+
+
+def test_mixed_empty_snapshot_paths_are_excluded_from_view():
+    """快照缺失（空路径）成员不入视图：卡片计数/导出口径不虚高。
+
+    与 ClusterFolderExportService.plan 的可导出过滤同一口径——计划期本就
+    静默丢弃空路径照片，视图若仍计入会让 photo_count/按钮数虚高。
+    """
+    harness = _Harness()
+    run, cluster_run = harness.seed_generation()
+    obs_ok = harness.seed_photo(run.id, "photos/ok.jpg")
+    obs_missing = harness.seed_photo(run.id, "")  # 快照路径为空
+    cluster = harness.seed_cluster(
+        cluster_run, run.id, 0, [obs_ok, obs_missing],
+    )
+    harness.assignments.add_assignments([
+        harness.confirmed(cluster.id, uuid4()),
+    ])
+
+    views = harness.service.approved_clusters(cluster_run.id)
+
+    assert len(views) == 1
+    view = views[0]
+    assert view.photo_count == 1
+    assert [photo.path for photo in view.photos] == ["photos/ok.jpg"]
 
 
 def test_unknown_run_and_empty_assignment_port_return_empty():

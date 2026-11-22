@@ -11,6 +11,7 @@
   时秒级，不能挂 UI 线程。
 """
 
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
@@ -98,6 +99,12 @@ class DataCenterController(QObject):
         if self._photo_repository is None:
             return None
         return self._photo_repository.find_by_id(photo_id)
+
+    def photos_for(self, photo_ids: Sequence[UUID]) -> list[Photo]:
+        """Resolve a cluster wall with one chunked query instead of N lookups."""
+        if self._photo_repository is None:
+            return []
+        return self._photo_repository.list_by_ids(photo_ids)
 
     def plan_export(
         self,

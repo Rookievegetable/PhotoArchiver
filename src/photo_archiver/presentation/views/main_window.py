@@ -39,6 +39,9 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QStackedWidget,
     QStatusBar,
+    QStyle,
+    QStyleOptionViewItem,
+    QStyledItemDelegate,
     QToolBar,
     QToolButton,
     QListView,
@@ -246,6 +249,15 @@ def _exclusive(label: str) -> Callable:
                 self._task_coordinator.release(reservation)
         return guarded
     return decorate
+
+
+class _NavigationItemDelegate(QStyledItemDelegate):
+    """Suppress only the native per-item focus rectangle on the nav rail."""
+
+    def paint(self, painter, option, index) -> None:  # noqa: ANN001  # Qt signature
+        option = QStyleOptionViewItem(option)
+        option.state &= ~QStyle.StateFlag.State_HasFocus
+        super().paint(painter, option, index)
 
 
 class MainWindow(QMainWindow):
@@ -535,8 +547,10 @@ class MainWindow(QMainWindow):
             self._nav_icons_selected.append(selected_icon)
             self._nav_list.addItem(QListWidgetItem(normal_icon, label))
         self._nav_list.setFixedWidth(168)  # 六字导航在 100–150% 缩放均不裁切
-        # Keyboard navigation uses the list-level brand focus ring; item-level
-        # native focus rectangles are suppressed by NavRail QSS outline:none.
+        # Keyboard navigation stays available. QSS outline:none alone does not
+        # suppress the Windows 11 per-item focus rectangle, so the delegate
+        # clears State_HasFocus while preserving selection and the list ring.
+        self._nav_list.setItemDelegate(_NavigationItemDelegate(self._nav_list))
         self._nav_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._nav_list.currentRowChanged.connect(self._on_nav_changed)
 
@@ -558,7 +572,7 @@ class MainWindow(QMainWindow):
             self._on_data_export_clicked,
         )
         self._data_processing_page.people_requested.connect(
-            lambda: self._nav_list.setCurrentRow(1),
+            self._show_cluster_review,
         )
         self._pages.addWidget(self._data_processing_page)  # index 3: 数据处理中心
         self._pages.addWidget(self._build_data_tools_page())  # index 4: 数据工具
@@ -1011,6 +1025,11 @@ class MainWindow(QMainWindow):
             self._nav_list.setCurrentRow(row)
         self._apply_nav_icons(row)
 
+    def _show_cluster_review(self) -> None:
+        """Navigate directly to the clustering/review tab, not only the roster."""
+        self._nav_list.setCurrentRow(1)
+        self._people_admin_page.show_clustering()
+
     @Slot(str)
     def _on_overview_primary(self, action_id: str) -> None:
         """Dispatch the overview CTA through the ordinary guarded entries."""
@@ -1018,7 +1037,7 @@ class MainWindow(QMainWindow):
             return
         handlers = {
             "import": self._on_import_clicked, "scan": self._on_scan_clicked,
-            "review": lambda: self._nav_list.setCurrentRow(1),
+            "review": self._show_cluster_review,
             "settings": self._on_settings_clicked,
             "model": self._on_model_help_clicked,
             "archive": self._on_archive_clicked,
@@ -1083,7 +1102,7 @@ class MainWindow(QMainWindow):
             return
         handlers = {
             "import": self._on_import_clicked, "scan": self._on_scan_clicked,
-            "review": lambda: self._nav_list.setCurrentRow(1),
+            "review": self._show_cluster_review,
             "settings": self._on_settings_clicked,
             "model": self._on_model_help_clicked,
             "archive": self._on_archive_clicked,
@@ -1275,6 +1294,11 @@ class MainWindow(QMainWindow):
             self._status.clearMessage()
         self._render_workspace_actions()
         self._overview_page.set_busy(coordinator.is_busy, coordinator.label)
+        self._people_admin_page.set_busy(coordinator.is_busy)
+        self._library_run_combo.setEnabled(not coordinator.is_busy)
+        self._library_delete_run_button.setEnabled(
+            not coordinator.is_busy and self._library_run_filter_id is not None
+        )
         self._update_photo_empty_state()
         self._cancel_action.setEnabled(coordinator.can_cancel)
         self._cancel_action.setToolTip(
@@ -1358,7 +1382,7 @@ class MainWindow(QMainWindow):
                 # 追加轮 25（Owner 实机：扫描完成后特征数据下拉仍空、聚类键
                 # 灰）：扫描即识别（scan_photos）会创建识别运行——聚类卡的
                 # 运行下拉与可用性必须随任务终态重读，否则停在构建期空态。
-                self._people_admin_page.refresh_clustering()
+                self._people_admin_page.refresh_recognition_state()
             self._refresh_workspace_state()
         except Exception:  # noqa: BLE001 - terminal feedback must survive read failures
             logger.exception("Unable to refresh task results for {}", task_name)
@@ -1825,15 +1849,28 @@ class MainWindow(QMainWindow):
                 run.id,
             )
         selected = getattr(self, "_library_run_filter_id", None)
+        selection_found = False
         if selected is not None:
             for index in range(combo.count()):
                 if combo.itemData(index) == selected:
                     combo.setCurrentIndex(index)
+                    selection_found = True
                     break
+            if not selection_found:
+                # The selected run was deleted: never leave an invisible stale
+                # filter behind the "全部照片" label.
+                self._library_run_filter_id = None
+                combo.setCurrentIndex(0)
+        self._library_delete_run_button.setEnabled(
+            not self._task_coordinator.is_busy
+            and self._library_run_filter_id is not None
+        )
         combo.blockSignals(False)
 
     def _on_library_run_changed(self, index: int) -> None:
         """批次轴切换：重设运行过滤并刷新照片墙（全部照片＝不过滤）。"""
+        if self._task_coordinator.is_busy:
+            return
         combo = self._library_run_combo
         self._library_run_filter_id = combo.itemData(index)
         self._library_delete_run_button.setEnabled(
@@ -1843,6 +1880,8 @@ class MainWindow(QMainWindow):
 
     def _on_library_delete_run_clicked(self) -> None:
         """删除该批次照片及记录（B+C 合并入口；与人员批次删除同构）。"""
+        if self._task_coordinator.is_busy:
+            return
         run_id = self._library_run_combo.currentData()
         if run_id is None:
             return
@@ -1857,7 +1896,8 @@ class MainWindow(QMainWindow):
             return
         logger.info("Photo library deleted one run batch (photos + record)")
         self._refresh_photo_list()
-        self._people_admin_page.refresh_clustering()
+        self._people_admin_page.refresh_recognition_state()
+        self._refresh_workspace_state()
 
     def _update_status_counts(self) -> None:
         """回填状态复选框计数（参考图 M8；按当前人员/时间轴逐状态查询）.
@@ -1977,6 +2017,7 @@ class MainWindow(QMainWindow):
         logger.info("Photo library manual attribution executed")
         self._refresh_photo_list()
         self._people_admin_page.refresh()
+        self._refresh_workspace_state()
         self._status_label.setText(
             self._status_label.text() + " · " + dialog.last_message(),
         )
@@ -2016,6 +2057,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, DELETE_FAILED_TITLE, DELETE_FAILED_MESSAGE.format(detail=exc))
             return
         self._refresh_photo_list()
+        self._refresh_workspace_state()
         QMessageBox.information(
             self,
             DELETE_PHOTOS_DONE_TITLE,
@@ -2055,6 +2097,7 @@ class MainWindow(QMainWindow):
             return
         self._refresh_filter_persons()
         self._refresh_photo_list()
+        self._refresh_workspace_state()
         QMessageBox.information(
             self,
             PERSON_DELETE_DIALOG_TITLE,

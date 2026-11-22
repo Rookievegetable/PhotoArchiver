@@ -191,3 +191,85 @@ def test_default_preferences_constants_are_consistent() -> None:
     assert preferences.max_workers == DEFAULT_MAX_WORKERS
     assert preferences.default_import_path is None
     assert preferences.default_export_path is None
+
+class _ExplicitTrackingStore(_RecordingStore):
+    """Recording store that mirrors the QSettings ``__set`` fact source.
+
+    Tracks which scalar fields the user explicitly persisted so tests can
+    exercise the "explicitly set to the dataclass default" branch that
+    value-equality heuristics cannot distinguish.
+    """
+
+    def __init__(
+        self,
+        snapshot: UserPreferences | None = None,
+        explicit_fields: frozenset[str] = frozenset(),
+    ) -> None:
+        super().__init__(snapshot)
+        self._explicit_fields = explicit_fields
+
+    def is_explicitly_set(self, field_name: str) -> bool:
+        return field_name in self._explicit_fields
+
+
+def test_load_preserves_explicit_defaults_for_both_scalars() -> None:
+    """System 0.70 / 8 must not clobber a user's explicit save of 0.40 / 4.
+
+    Regression: SettingsService used to treat persisted values equal to the
+    dataclass defaults as "never set", so an explicit 0.40 / 4 snapped back to
+    the system 0.70 / 8 on the next load.
+    """
+    persisted = UserPreferences(match_threshold=0.40, max_workers=4)
+    store = _ExplicitTrackingStore(
+        persisted,
+        explicit_fields=frozenset({"match_threshold", "max_workers"}),
+    )
+    service = SettingsService(store, _StubSystemSettings(0.70, 8))
+    loaded = service.load()
+    assert loaded.match_threshold == 0.40
+    assert loaded.max_workers == 4
+
+
+def test_load_falls_back_to_system_for_both_scalars_when_neither_explicit() -> None:
+    """With neither scalar explicitly set, both must take the system values."""
+    store = _ExplicitTrackingStore(UserPreferences())
+    service = SettingsService(store, _StubSystemSettings(0.70, 8))
+    loaded = service.load()
+    assert loaded.match_threshold == 0.70
+    assert loaded.max_workers == 8
+
+
+def test_load_mixed_explicit_threshold_unset_workers() -> None:
+    """Explicit 0.40 threshold is honored while unset workers take the system value."""
+    persisted = UserPreferences(match_threshold=0.40, max_workers=4)
+    store = _ExplicitTrackingStore(persisted, explicit_fields=frozenset({"match_threshold"}))
+    service = SettingsService(store, _StubSystemSettings(0.70, 8))
+    loaded = service.load()
+    assert loaded.match_threshold == 0.40
+    assert loaded.max_workers == 8
+
+
+def test_load_mixed_unset_threshold_explicit_workers() -> None:
+    """Unset threshold takes the system value while explicit 4 workers are honored."""
+    persisted = UserPreferences(match_threshold=0.40, max_workers=4)
+    store = _ExplicitTrackingStore(persisted, explicit_fields=frozenset({"max_workers"}))
+    service = SettingsService(store, _StubSystemSettings(0.70, 8))
+    loaded = service.load()
+    assert loaded.match_threshold == 0.70
+    assert loaded.max_workers == 4
+
+
+def test_default_heuristic_store_keeps_legacy_semantics() -> None:
+    """A store relying on the port's default heuristic treats value==default as unset.
+
+    Preserves the old test-double / InMemory / CLI semantics: the default
+    ``is_explicitly_set`` compares against the dataclass defaults, so a legacy
+    store holding 0.40 / 4 still falls back to the system values.
+    """
+    store = _RecordingStore(UserPreferences(match_threshold=0.40, max_workers=4))
+    assert store.is_explicitly_set("match_threshold") is False
+    assert store.is_explicitly_set("max_workers") is False
+    service = SettingsService(store, _StubSystemSettings(0.70, 8))
+    loaded = service.load()
+    assert loaded.match_threshold == 0.70
+    assert loaded.max_workers == 8

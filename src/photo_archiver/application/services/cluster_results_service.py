@@ -22,6 +22,9 @@ from photo_archiver.application.services.cluster_dataset import (
     outcome_summary_for,
     snapshots_for,
 )
+from photo_archiver.application.services.cluster_folder_export_service import (
+    is_exportable_photo_path,
+)
 # 注意：ASSIGNMENT_STATUS_CONFIRMED 在 domain/__init__ 的 __all__ 里挂名但
 # 并未实际导入（历史陷阱）——按项目惯例从实体模块直取。
 from photo_archiver.domain.entities.cluster_assignment import (
@@ -112,7 +115,10 @@ class ClusterResultsService:
         与 ``list_latest_decision`` 的 INV-1 读取语义同源），仅
         ``status=confirmed`` 入选——``suggested``/``auto_confirmed`` 是机器
         决策（后者是"待人工终审"），``rejected``/``unassigned``/无决策一律
-        不进，机器结论不得伪装人工终审。
+        不进，机器结论不得伪装人工终审。成员照片只保留可导出成员
+        （快照路径非空，:func:`is_exportable_photo_path`）——与
+        ``ClusterFolderExportService.plan`` 同一过滤口径，快照缺失的照片
+        不入视图，卡片计数/导出按钮不虚高。
 
         成员照片复用 :meth:`results` 的拼装（簇内按 photo_id 去重、路径+脸序
         确定性排序），并**剔除该代际被忽略的照片**（``results`` 只标记不剔
@@ -141,8 +147,9 @@ class ClusterResultsService:
                     member.photo_id is None
                     or member.photo_id in photos
                     or member.photo_id in ignored_photo_ids
+                    or not is_exportable_photo_path(member.photo_path)
                 ):
-                    continue
+                    continue  # 快照缺失（空路径）：导出计划会剔除，视图同步剔除
                 photos[member.photo_id] = ApprovedClusterPhoto(
                     photo_id=member.photo_id,
                     path=member.photo_path,

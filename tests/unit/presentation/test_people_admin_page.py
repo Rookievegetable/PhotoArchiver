@@ -1673,6 +1673,29 @@ def test_stats_card_collapsible_and_refresh_keeps_state(populated) -> None:
     assert page._stats_toggle.text() == text.PEOPLE_PAGE_STATS_COLLAPSE
 
 
+def test_window_busy_disables_page_local_mutations(populated) -> None:
+    """窗口任务期间，人员页本地写入口与危险入口同步置灰。"""
+    page, _, _ = populated
+    page._table.selectRow(0)
+
+    page.set_busy(True)
+    assert page._busy
+    assert not page._add_button.isEnabled()
+    assert not page._import_button.isEnabled()
+    assert not page._edit_button.isEnabled()
+    assert not page._delete_button.isEnabled()
+    assert not page._delete_batch_button.isEnabled()
+    assert not page._clear_all_button.isEnabled()
+    assert not page._cluster_run_button.isEnabled()
+    assert not page._delete_run_record_button.isEnabled()
+    assert not page._table.dragEnabled()
+
+    page.set_busy(False)
+    assert page._add_button.isEnabled()
+    assert page._delete_button.isEnabled()
+    assert page._table.dragEnabled()
+
+
 def test_tab_switch_keeps_batch_and_run_selection(populated, tmp_path: Path) -> None:
     """跨标签选择保持：名单页批次筛选与聚类页识别运行选择在标签切换与
     refresh 后均不丢失（两页各自的选择互不干扰）。"""

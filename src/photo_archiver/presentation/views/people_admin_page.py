@@ -339,6 +339,7 @@ class PeopleAdminPage(QWidget):
         self._batch_filter: UUID | None = None
         self._matched_ids: set[UUID] = set()
         self._match_marks_loaded = False
+        self._busy = False
         self._build_ui()
         self.refresh()
 
@@ -517,6 +518,16 @@ class PeopleAdminPage(QWidget):
         self._empty_label.setWordWrap(True)
         layout.addWidget(self._empty_label)
 
+    def set_busy(self, busy: bool) -> None:
+        """Disable page-local mutations while a window task owns the workspace."""
+        self._busy = busy
+        self._render_action_state()
+        self._render_cluster_availability()
+
+    def show_clustering(self) -> None:
+        """Select the clustering/review tab without rebuilding any state."""
+        self._tabs.setCurrentIndex(1)
+
     def _on_hint_toggled(self, expanded: bool) -> None:
         """折叠帮助：展开显示完整 PEOPLE_PAGE_HINT，收起只留首句摘要。"""
         self._hint_detail.setVisible(expanded)
@@ -616,11 +627,11 @@ class PeopleAdminPage(QWidget):
         roster = self._manage_people.roster()
         self._rows = list(roster.people)
         self._batches = roster.batches
+        self.refresh_clustering()
         self._load_match_marks()
         self._render_batch_combo()
         self._render_rows()
         self._restore_selection(selected_id)
-        self.refresh_clustering()
         self._refresh_stats()
 
     def _load_match_marks(self) -> None:
@@ -860,18 +871,21 @@ class PeopleAdminPage(QWidget):
         """
         rows = self._selected_row_indices()
         single = len(rows) == 1
+        mutable = not self._busy
         index = rows[0] if single else -1
         last_index = self._table.rowCount() - 1
-        reorderable = single
+        reorderable = single and mutable
+        self._add_button.setEnabled(mutable)
+        self._import_button.setEnabled(mutable)
         self._move_up_button.setEnabled(reorderable and index > 0)
         self._move_down_button.setEnabled(reorderable and 0 <= index < last_index)
-        self._edit_button.setEnabled(single and self._selected_person() is not None)
-        self._delete_button.setEnabled(bool(rows))
+        self._edit_button.setEnabled(mutable and single and self._selected_person() is not None)
+        self._delete_button.setEnabled(mutable and bool(rows))
         # Owner 2026-10-31：两个批量危险入口平铺后按各自可用性置灰（原更多
         # 菜单的门＝有批次或选区任一）。
-        self._delete_batch_button.setEnabled(bool(self._batches))
-        self._clear_all_button.setEnabled(bool(self._rows))
-        self._table.setDragEnabled(len(rows) <= 1)
+        self._delete_batch_button.setEnabled(mutable and bool(self._batches))
+        self._clear_all_button.setEnabled(mutable and bool(self._rows))
+        self._table.setDragEnabled(mutable and len(rows) <= 1)
         self._sync_check_marks(rows)
         self._sync_header_check_state()
 
@@ -1224,6 +1238,13 @@ class PeopleAdminPage(QWidget):
         group_layout.addWidget(self._cluster_hint)
         layout.addWidget(group)
 
+    def refresh_recognition_state(self) -> None:
+        """Refresh the run selector, match marks, row text and statistics together."""
+        self.refresh_clustering()
+        self._load_match_marks()
+        self._render_rows()
+        self._refresh_stats()
+
     def refresh_clustering(self) -> None:
         """Reload the recognition-run selector and clustering availability.
 
@@ -1260,11 +1281,11 @@ class PeopleAdminPage(QWidget):
         has_results = False
         if run_id is not None:
             has_results = bool(self._cluster_results.list_cluster_runs(run_id))
-        self._cluster_run_button.setEnabled(run_id is not None)
+        self._cluster_run_button.setEnabled(not self._busy and run_id is not None)
         self._cluster_results_button.setEnabled(has_results)
         # 批次级删除入口：无选中运行 / 服务未注入时禁用（不静默无响应）。
         self._delete_run_record_button.setEnabled(
-            run_id is not None and self._delete_run_record is not None
+            not self._busy and run_id is not None and self._delete_run_record is not None
         )
         self._cluster_hint.setText(
             "" if run_id is not None else text.CLUSTER_PAGE_NO_RUNS
@@ -1293,7 +1314,7 @@ class PeopleAdminPage(QWidget):
     def _on_delete_run_record_clicked(self) -> None:
         """删除该识别运行的残留记录（批次删除功能 C，追加轮 21）。"""
         run_id = self.selected_recognition_run_id()
-        if run_id is None or self._delete_run_record is None:
+        if self._busy or run_id is None or self._delete_run_record is None:
             return
         dialog = RunRecordDeletionDialog(
             self._delete_run_record, run_id, self._selected_run_label(), parent=self,

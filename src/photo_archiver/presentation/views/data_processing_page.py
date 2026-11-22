@@ -454,15 +454,14 @@ class DataProcessingPage(QWidget):
             return
         cluster = self._clusters[row]
         self._current_cluster = cluster
-        photos: list[Photo] = []
-        photo_ids: list[UUID] = []
+        photo_ids = [approved.photo_id for approved in cluster.photos]
         try:
-            for approved in cluster.photos:
-                photo = self._controller.photo_for(approved.photo_id)
-                if photo is None or photo.id is None:
-                    continue
-                photos.append(photo)
-                photo_ids.append(photo.id)
+            photos = [
+                photo
+                for photo in self._controller.photos_for(photo_ids)
+                if photo.id is not None
+            ]
+            photo_ids = [photo.id for photo in photos if photo.id is not None]
         except Exception as error:  # noqa: BLE001 - UI read boundary with retry
             self._show_error(error)
             return

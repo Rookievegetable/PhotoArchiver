@@ -82,6 +82,7 @@ from photo_archiver.presentation.visual_style import (
     build_stylesheet,
     button_role,
     check_image_url,
+    dash_image_url,
     style_badge,
     style_banner,
     style_card,
@@ -1134,6 +1135,37 @@ def test_tab_and_checkable_toolbutton_states_use_theme_colors() -> None:
         selected = re.search(r"QTabBar::tab:selected \{[^}]*\}", qss)
         assert selected is not None
         assert token("pa-accent-fg", theme) in selected.group(0)
+
+
+def test_group_scroll_and_popup_surfaces_are_theme_declared() -> None:
+    """分组框、滚动条和下拉弹层不回落到原生杂色；半选态有明确横杠。"""
+    for theme in (THEME_LIGHT, THEME_DARK):
+        qss = build_stylesheet(theme)
+        assert "QGroupBox {" in qss
+        assert "QGroupBox::title {" in qss
+        assert "QScrollBar:vertical {" in qss
+        assert "QScrollBar::handle:vertical {" in qss
+        assert "QScrollBar::add-line, QScrollBar::sub-line {" in qss
+        assert "QComboBox QAbstractItemView {" in qss
+        assert "QCheckBox::indicator:indeterminate {" in qss
+        assert "QCheckBox::indicator:indeterminate:disabled {" in qss
+        assert "${pa-dash-image}" not in qss
+
+
+def test_dash_image_url_renders_white_dash() -> None:
+    url = dash_image_url()
+    image = QImage(url)
+    assert not image.isNull()
+    if url.startswith(":/"):
+        return
+    assert (image.width(), image.height()) == (32, 32)
+    whites = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            if color.value() >= 250 and color.saturationF() <= 0.15:
+                whites += 1
+    assert whites >= 30
 
 
 def test_menu_and_tooltip_rules_declared() -> None:

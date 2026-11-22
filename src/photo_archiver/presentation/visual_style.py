@@ -801,6 +801,11 @@ QCheckBox::indicator:checked {
     border: 1px solid ${pa-accent};
     image: url(${pa-check-image});
 }
+QCheckBox::indicator:indeterminate {
+    background-color: ${pa-accent};
+    border: 1px solid ${pa-accent};
+    image: url(${pa-dash-image});
+}
 QRadioButton::indicator:checked {
     border: 1px solid ${pa-accent};
     background: qradialgradient(cx:0.5, cy:0.5, radius:0.9, fx:0.5, fy:0.5,
@@ -816,11 +821,80 @@ QCheckBox::indicator:checked:disabled {
     border: 1px solid ${pa-disabled-fill};
     image: url(${pa-check-image});
 }
+QCheckBox::indicator:indeterminate:disabled {
+    background-color: ${pa-disabled-fill};
+    border: 1px solid ${pa-disabled-fill};
+    image: url(${pa-dash-image});
+}
 QRadioButton::indicator:checked:disabled {
     border: 1px solid palette(Mid);
     background: qradialgradient(cx:0.5, cy:0.5, radius:0.9, fx:0.5, fy:0.5,
         stop:0 ${pa-disabled-fill}, stop:0.35 ${pa-disabled-fill},
         stop:0.45 palette(Button), stop:1 palette(Button));
+}
+/* ── 分组框/滚动条/下拉弹出列表：补齐桌面成熟度，避免原生默认细节跳出体系。 ── */
+QGroupBox {
+    background-color: ${pa-bg-surface};
+    color: ${pa-text-primary};
+    border: 1px solid ${pa-border};
+    border-radius: ${pa-radius-md};
+    margin-top: ${pa-space-3};
+    padding: ${pa-space-2};
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: ${pa-space-3};
+    top: 0px;
+    padding: 0 4px;
+    color: ${pa-text-primary};
+    font-weight: 600;
+}
+QScrollBar:vertical {
+    background: transparent;
+    border: none;
+    width: 10px;
+    margin: 2px;
+}
+QScrollBar::handle:vertical {
+    background-color: ${pa-card-fill-empty};
+    border-radius: 4px;
+    min-height: 24px;
+}
+QScrollBar::handle:vertical:hover {
+    background-color: rgba(127, 127, 127, 0.55);
+}
+QScrollBar:horizontal {
+    background: transparent;
+    border: none;
+    height: 10px;
+    margin: 2px;
+}
+QScrollBar::handle:horizontal {
+    background-color: ${pa-card-fill-empty};
+    border-radius: 4px;
+    min-width: 24px;
+}
+QScrollBar::handle:horizontal:hover {
+    background-color: rgba(127, 127, 127, 0.55);
+}
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0px;
+    height: 0px;
+    background: none;
+    border: none;
+}
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: none;
+    border: none;
+}
+QComboBox QAbstractItemView {
+    background-color: ${pa-bg-surface};
+    color: ${pa-text-primary};
+    border: 1px solid ${pa-border};
+    border-radius: ${pa-radius-sm};
+    selection-background-color: ${pa-accent-soft};
+    selection-color: ${pa-text-primary};
+    outline: none;
 }
 /* ── 菜单与工具提示（阶段 1：基础 surface/border/text）── */
 QMenu {
@@ -853,11 +927,14 @@ QToolTip {
 # ``check_image_url``）。不是 token——机器相关路径不入 token 表。
 _CHECK_IMAGE_PLACEHOLDER = "${pa-check-image}"
 _CHECK_IMAGE_FILENAME = "check_white.png"
+_DASH_IMAGE_PLACEHOLDER = "${pa-dash-image}"
+_DASH_IMAGE_FILENAME = "dash_white.png"
 # 优雅降级：Qt 内置对勾位图（绿色系）——仍为可识别勾，绝不退化为无标记色块。
 _QT_BUILTIN_CHECK_URL = (
     ":/qt-project.org/styles/commonstyle/images/standardbutton-apply-16.png"
 )
 _check_image_url_cache: str | None = None
+_dash_image_url_cache: str | None = None
 _check_image_temp_dir: QTemporaryDir | None = None
 
 
@@ -880,6 +957,20 @@ def _render_check_image(target: Path) -> bool:
     path.lineTo(QPointF(13.5, 24))
     path.lineTo(QPointF(25, 8.5))
     painter.drawPath(path)
+    painter.end()
+    return image.save(str(target))
+
+
+def _render_dash_image(target: Path) -> bool:
+    """Render the white indeterminate dash (32px, 2x supersample)."""
+    image = QImage(32, 32, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#ffffff"), 4)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.drawLine(QPointF(6, 16), QPointF(26, 16))
     painter.end()
     return image.save(str(target))
 
@@ -908,6 +999,25 @@ def check_image_url() -> str:
     return _check_image_url_cache
 
 
+def dash_image_url() -> str:
+    """Return the QSS ``url()`` for the checkbox indeterminate dash."""
+    global _dash_image_url_cache, _check_image_temp_dir
+    if _dash_image_url_cache is not None:
+        return _dash_image_url_cache
+    if _check_image_temp_dir is None:
+        _check_image_temp_dir = QTemporaryDir()
+    if _check_image_temp_dir.isValid():
+        target = Path(_check_image_temp_dir.path()) / _DASH_IMAGE_FILENAME
+        try:
+            if _render_dash_image(target):
+                _dash_image_url_cache = target.as_posix()
+        except OSError:
+            pass
+    if _dash_image_url_cache is None:
+        _dash_image_url_cache = _QT_BUILTIN_CHECK_URL
+    return _dash_image_url_cache
+
+
 def build_stylesheet(theme: str = THEME_LIGHT) -> str:
     """Return the application-level stylesheet for ``theme``（唯一替换点）."""
     if theme not in _TOKENS:
@@ -917,6 +1027,7 @@ def build_stylesheet(theme: str = THEME_LIGHT) -> str:
         for name, value in table.items():
             qss = qss.replace("${" + name + "}", value)
     qss = qss.replace(_CHECK_IMAGE_PLACEHOLDER, check_image_url())
+    qss = qss.replace(_DASH_IMAGE_PLACEHOLDER, dash_image_url())
     if "${" in qss:
         leftover = qss[qss.index("${"):qss.index("${") + 40]
         raise AssertionError(f"unresolved QSS token placeholder near {leftover!r}")

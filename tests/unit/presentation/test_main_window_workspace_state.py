@@ -389,6 +389,7 @@ def test_next_button_invokes_decorated_dialog_handler_after_idle_and_refreshes(
     if route == "review":
         assert window._pages.currentIndex() == 2  # 人员与分组（页面栈 2）
         assert window._nav_list.currentRow() == 1
+        assert window._people_admin_page._tabs.currentIndex() == 1  # 直达聚类/终审
         # 原模态 execute() 内的状态翻转（PENDING→READY）由这里等价复现，
         # 使随后的动作恢复断言与既有基线保持同一。
         workspace.state.value = READY

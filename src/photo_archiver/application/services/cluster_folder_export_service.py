@@ -8,8 +8,11 @@
 - 本服务面向"所见即所得"的簇文件夹交付，不写 ArchiveRecord——布局不同，
   复用归档台账会污染按 (person, photo) 的归档去重语义；
 - 幂等语义 = 目标文件已存在即跳过（重复导出安全）；同一计划内不同照片
-  撞名时经 ``ArchiveFileStore.find_available_sibling`` 协商 ``.dup-N`` 名，
-  绝不静默丢照片。
+  撞名时按「计划内 taken + 磁盘已占用」双重冲突协商 ``{stem}.dup-{n}{ext}``
+  兄弟名（``IMG.dup-1.jpg``/``IMG.dup-2.jpg``…），绝不静默丢照片。协商在
+  服务层完成而非 :meth:`ArchiveFileStore.find_available_sibling`——后者只
+  看磁盘、看不见计划内 taken 集合，对同名目标重复调用会返回同一个首个
+  空闲兄弟（第三张照片与第二张撞名且执行期被幂等跳过）。
 
 全部文件系统触点经 ``ArchiveFileStore`` 端口（DEP §17：application 层
 直接 stdlib 文件 I/O 被架构守卫禁止），实现沿用归档执行器的
@@ -28,6 +31,16 @@ from photo_archiver.domain.value_objects.archive_path import sanitize_windows_fi
 
 # 簇文件夹名序号段宽（与聚类页「簇00..36」两位数展示口径一致）。
 _ORDINAL_WIDTH = 2
+
+
+def is_exportable_photo_path(path: str) -> bool:
+    """Return whether a member photo is exportable（快照路径非空）.
+
+    可导出成员的唯一判定口径：``run_photos`` 快照缺失（path 为空）的照片
+    执行期无源可拷。导出计划与 ``ApprovedClusterView`` 构造共用本判定，
+    保证卡片计数/导出按钮与实际可导出照片数一致，绝不虚高。
+    """
+    return bool(path)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,18 +97,19 @@ class ClusterFolderExportService:
         文件夹名 = ``簇{ordinal:02d}`` + （人名存在时）``_{person_name}``，
         经 ``sanitize_windows_filename`` 净化（净化结果可能为空——空段回落
         纯序号名，绝不产出空路径段）。计划内不同照片撞目标名时协商
-        ``.dup-N`` 兄弟名；快照缺失（photo_path 为空）的照片不入计划。
+        ``.dup-N`` 兄弟名；快照缺失（photo_path 为空，见
+        :func:`is_exportable_photo_path`）的照片不入计划。
         """
         items: list[FolderExportItem] = []
         taken: set[Path] = set()
         for cluster in clusters:
             folder = self._cluster_folder_name(cluster)
             for photo in cluster.photos:
-                if not photo.path:
+                if not is_exportable_photo_path(photo.path):
                     continue  # 快照缺失：execute 阶段无源可拷，计划期即排除
                 target = destination / folder / Path(photo.path).name
                 if target in taken:
-                    target = self._file_store.find_available_sibling(target, ".dup")
+                    target = self._negotiate_sibling(target, taken)
                 taken.add(target)
                 items.append(FolderExportItem(
                     photo_id=str(photo.photo_id),
@@ -146,6 +160,22 @@ class ClusterFolderExportService:
             exported=exported, skipped=skipped, failed=failed,
             errors=tuple(errors),
         )
+
+    def _negotiate_sibling(self, target: Path, taken: set[Path]) -> Path:
+        """Return the first ``{stem}.dup-{n}{ext}`` sibling outside conflicts.
+
+        冲突空间 = 计划内 ``taken`` + 磁盘已占用（``path_exists``）：既有
+        兄弟协商端口只看磁盘，对同名目标重复调用会拿到同一个候选，第三张
+        照片会与第二张共用目标、执行期被幂等跳过而静默丢失；这里在服务层
+        自增计数，确定性产出 ``IMG.dup-1.jpg``/``IMG.dup-2.jpg``…。
+        """
+        stem, suffix = target.stem, target.suffix
+        counter = 1
+        while True:
+            candidate = target.with_name(f"{stem}.dup-{counter}{suffix}")
+            if candidate not in taken and not self._file_store.path_exists(candidate):
+                return candidate
+            counter += 1
 
     @staticmethod
     def _cluster_folder_name(cluster: ApprovedClusterView) -> str:

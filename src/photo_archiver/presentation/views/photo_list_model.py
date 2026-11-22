@@ -29,6 +29,7 @@ class PhotoListModel(QAbstractListModel):
         """Initialize an empty model; photos loaded via load_photos."""
         super().__init__(parent)
         self._photos: list[Photo] = []
+        self._row_by_photo_id: dict[UUID, int] = {}
         # photo_id -> resolved thumbnail Path, populated by set_thumbnail.
         self._thumbnails: dict[UUID, Path | None] = {}
         # G-4：photo_id -> 角标文本（识别状态 · 归档），由 MainWindow 经
@@ -39,6 +40,11 @@ class PhotoListModel(QAbstractListModel):
         """Replace the model's photos, emitting layout reset signals."""
         self.beginResetModel()
         self._photos = list(photos)
+        self._row_by_photo_id = {
+            photo.id: row
+            for row, photo in enumerate(self._photos)
+            if photo.id is not None
+        }
         self._thumbnails.clear()
         self._badges.clear()
         self.endResetModel()
@@ -51,11 +57,10 @@ class PhotoListModel(QAbstractListModel):
         the slot decoupled from model row indices.
         """
         self._thumbnails[photo_id] = thumbnail
-        for row, photo in enumerate(self._photos):
-            if photo.id == photo_id:
-                index = self.index(row, 0)
-                self.dataChanged.emit(index, index, [THUMBNAIL_ROLE])
-                return
+        row = self._row_by_photo_id.get(photo_id)
+        if row is not None:
+            index = self.index(row, 0)
+            self.dataChanged.emit(index, index, [THUMBNAIL_ROLE])
 
     def set_status_badges(self, badges: dict[UUID, str]) -> None:
         """Install per-photo status badge texts (G-4) and repaint every row.

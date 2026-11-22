@@ -26,6 +26,9 @@ from PySide6.QtWidgets import (
     QToolBar,
     QToolButton,
     QMessageBox,
+    QStyle,
+    QStyleOptionViewItem,
+    QStyledItemDelegate,
 )
 
 from photo_archiver.application.dtos.workspace import (
@@ -36,7 +39,10 @@ from photo_archiver.presentation.visual_style import (
     BANNER_OBJECT_NAME, SEVERITY_PROPERTY,
 )
 from photo_archiver.presentation.views import main_window as module
-from photo_archiver.presentation.views.main_window import MainWindow
+from photo_archiver.presentation.views.main_window import (
+    MainWindow,
+    _NavigationItemDelegate,
+)
 
 READY = WorkspaceStatus(
     has_persons=True, has_photos=True, pending_match_count=3,
@@ -271,6 +277,25 @@ def test_navigation_switches_between_the_five_pages(nav) -> None:
     assert window._pages.currentIndex() == 0
 
 
+def test_navigation_delegate_clears_only_native_item_focus(monkeypatch) -> None:
+    delegate = _NavigationItemDelegate()
+    option = QStyleOptionViewItem()
+    option.state = (
+        QStyle.StateFlag.State_Enabled
+        | QStyle.StateFlag.State_Selected
+        | QStyle.StateFlag.State_HasFocus
+    )
+    parent_paint = Mock()
+    monkeypatch.setattr(QStyledItemDelegate, "paint", parent_paint)
+
+    delegate.paint(None, option, Mock())
+
+    forwarded = parent_paint.call_args.args[1]
+    assert not forwarded.state & QStyle.StateFlag.State_HasFocus
+    assert forwarded.state & QStyle.StateFlag.State_Selected
+    assert option.state & QStyle.StateFlag.State_HasFocus  # caller copy untouched
+
+
 def test_navigation_supports_keyboard_focus_and_arrow_selection(nav, qtbot) -> None:
     window = nav.window
     assert window._nav_list.focusPolicy() == Qt.FocusPolicy.StrongFocus
@@ -291,6 +316,16 @@ def test_longest_navigation_label_fits_rail_content_width(nav) -> None:
         + 48  # 图标间距、QSS padding/margin 与选中左缘
     )
     assert required <= window._nav_list.width()
+
+
+def test_data_center_empty_state_routes_to_clustering_tab(nav) -> None:
+    window = nav.window
+
+    window._show_cluster_review()
+
+    assert window._nav_list.currentRow() == 1
+    assert window._pages.currentIndex() == 2
+    assert window._people_admin_page._tabs.currentIndex() == 1
 
 
 def test_main_window_keeps_requested_1200px_width(nav, qtbot) -> None:

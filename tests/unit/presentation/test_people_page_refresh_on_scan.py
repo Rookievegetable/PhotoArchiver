@@ -13,6 +13,7 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from pathlib import Path
+from unittest.mock import Mock
 
 from photo_archiver.app import bootstrap_application
 from photo_archiver.domain import RecognitionRun
@@ -46,6 +47,26 @@ def test_scan_completion_refreshes_clustering_card(qtbot, tmp_path: Path) -> Non
 
     assert page._cluster_run_combo.count() == 1  # 运行重新上拉
     assert page._cluster_run_button.isEnabled() is True  # 聚类键恢复可用
+
+
+def test_scan_completion_does_not_resort_to_run_selector_only(
+    qtbot, tmp_path: Path, monkeypatch,
+) -> None:
+    settings = AppSettings(database_url=f"sqlite:///{tmp_path / 'scan_state.db'}")
+    settings.ensure_runtime_directories()
+    context = bootstrap_application(settings)
+    run = RecognitionRun(parameters={})
+    context.repositories.recognition_runs.add_run(run)
+    window = MainWindow(context)
+    qtbot.addWidget(window)
+    complete = Mock()
+    monkeypatch.setattr(
+        window._people_admin_page, "refresh_recognition_state", complete,
+    )
+
+    window._refresh_task_results("scan_photos")
+
+    complete.assert_called_once_with()
 
 
 def test_clustering_completion_still_refreshes_clustering_card(

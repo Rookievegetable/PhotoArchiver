@@ -11,12 +11,7 @@ live behind the ``UserSettingsStore`` port in the infrastructure layer.
 
 from loguru import logger
 
-from photo_archiver.application.dtos.settings import (
-    DEFAULT_MATCH_THRESHOLD,
-    DEFAULT_MAX_WORKERS,
-    UserPreferences,
-    validate_preferences,
-)
+from photo_archiver.application.dtos.settings import UserPreferences, validate_preferences
 from photo_archiver.application.ports.system_settings import SystemSettings
 from photo_archiver.application.ports.user_settings_store import UserSettingsStore
 from photo_archiver.application.use_cases.settings import SettingsUseCase
@@ -67,25 +62,27 @@ class SettingsService(SettingsUseCase):
     def load(self) -> UserPreferences:
         """Return the persisted user preferences, falling back to system defaults.
 
-        For threshold / workers the service overrides the dataclass-default
-        value with the system-level default ONLY when the user never set it
-        (detected via equality with the dataclass default — these defaults are
-        sentinel integers / 2-decimal floats not subject to precision drift).
-        Theme / language / paths have no system-level equivalent and always
-        come from the store.
+        For threshold / workers the service overrides the persisted value with
+        the system-level default ONLY when the user never explicitly set the
+        field, per the store's ``is_explicitly_set`` fact source. Stores that
+        track explicitness natively (QSettings ``__set`` sibling keys) can
+        therefore honor a user choice equal to the dataclass default, while
+        legacy stores whose default heuristic is value-vs-default keep the
+        previous "equal to default counts as unset" behavior. Theme / language /
+        paths have no system-level equivalent and always come from the store.
         """
         persisted = self._user_settings_store.load()
         if self._system_settings is None:
             return persisted
         effective_threshold = (
-            self._system_settings.match_threshold
-            if persisted.match_threshold == DEFAULT_MATCH_THRESHOLD
-            else persisted.match_threshold
+            persisted.match_threshold
+            if self._user_settings_store.is_explicitly_set("match_threshold")
+            else self._system_settings.match_threshold
         )
         effective_workers = (
-            self._system_settings.max_workers
-            if persisted.max_workers == DEFAULT_MAX_WORKERS
-            else persisted.max_workers
+            persisted.max_workers
+            if self._user_settings_store.is_explicitly_set("max_workers")
+            else self._system_settings.max_workers
         )
         return UserPreferences(
             theme=persisted.theme,
