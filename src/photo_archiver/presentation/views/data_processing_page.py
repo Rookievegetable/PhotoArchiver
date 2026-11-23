@@ -65,6 +65,7 @@ from photo_archiver.presentation.ui_text import (
     CLUSTER_PAGE_RUN_BUTTON,
     CLUSTER_PAGE_RUN_ENTRY,
     CLUSTER_PAGE_RUN_LABEL,
+    CLUSTER_PAIRING_IGNORED_MARK,
     DATA_CENTER_BACK_BUTTON,
     DATA_CENTER_CLUSTER_EMPTY,
     DATA_CENTER_CLUSTER_NAME,
@@ -171,8 +172,12 @@ class DataProcessingPage(QWidget):
         self._wall_model = PhotoListModel(parent=self)
         self._build_ui()
         # 构建期即初始化聚类卡下拉与可用性（空态提示/按钮禁用不依赖首次
-        # 进入页面的 refresh；读取失败经 _show_error 降级，不阻断构建）。
-        self.refresh_clustering()
+        # 进入页面的 refresh）——读取失败必须降级到内联错误页，绝不能让异常
+        # 逃逸阻断主窗口构建（Owner 2026-11-23 交互审计 P1）。
+        try:
+            self.refresh_clustering()
+        except Exception as error:  # noqa: BLE001 - UI read boundary with retry
+            self._show_error(error)
         if self._photo_services is not None:
             # 缩略图管线：后台加载完成后仅刷新本墙面的对应格（photo_id 寻址，
             # 与主窗口照片墙的多连接共存安全）。
@@ -504,7 +509,10 @@ class DataProcessingPage(QWidget):
         run_id = self.selected_recognition_run_id()
         has_results = self._controller.has_cluster_generations(run_id)
         self._cluster_run_button.setEnabled(not self._busy and run_id is not None)
-        self._cluster_results_button.setEnabled(has_results)
+        # Owner 2026-11-23 交互审计：查看结果纳入忙碌门控——对话框内的
+        # 「生成建议」是写入操作，忙时打开会绕过任务互斥（对话框保留只读
+        # 查看路径的既有语义由协调器准入兜底）。
+        self._cluster_results_button.setEnabled(not self._busy and has_results)
         # 记录清理入口：无选中运行 / 服务未注入时禁用（不静默无响应）。
         self._delete_run_record_button.setEnabled(
             not self._busy and run_id is not None and self._delete_run_record is not None
@@ -542,7 +550,13 @@ class DataProcessingPage(QWidget):
     # ---- Internals: generation / cluster loading ----
 
     def _reload_runs(self) -> None:
-        """Reload generations, retaining the current id when it still exists."""
+        """Reload generations, retaining the current id when it still exists.
+
+        Owner 2026-11-23 交互审计：恢复选择用**值扫描**而非 findData——
+        QVariant 对值相等但非同一实例的 UUID 匹配不可靠（SQLite 每次读取都
+        新建 UUID 实例，findData 返回 -1 → 代际选择被静默重置到最新）。特征
+        数据下拉与人员页各下拉同教训。
+        """
         selected = self._run_combo.currentData()
         self._run_combo.blockSignals(True)
         self._run_combo.clear()
@@ -552,11 +566,12 @@ class DataProcessingPage(QWidget):
         for run in runs:
             label = self._run_label(run)
             self._run_combo.addItem(label, run.id)
-        if selected is not None:
-            selected_index = self._run_combo.findData(selected)
-            if selected_index >= 0:
-                self._run_combo.setCurrentIndex(selected_index)
         self._run_combo.blockSignals(False)
+        if selected is not None:
+            for index in range(self._run_combo.count()):
+                if self._run_combo.itemData(index) == selected:
+                    self._run_combo.setCurrentIndex(index)
+                    break
 
     @staticmethod
     def _run_label(run) -> str:
@@ -629,13 +644,19 @@ class DataProcessingPage(QWidget):
 
     @classmethod
     def _cluster_name_text(cls, cluster: ClusterCardView) -> str:
-        """Return「簇NN 人名」or「簇NN」(person deleted/未指派回落簇号)."""
+        """Return「簇NN 人名」or「簇NN」(person deleted/未指派回落簇号).
+
+        Owner 2026-11-23 交互审计：编号统一 **1 基**（与聚类结果对话框
+        ``detail.ordinal + 1`` 一致）——持久化 ordinal 为 0 基序位，展示
+        层必须 +1，否则同一簇在两处编号不同（簇00 vs 簇01）。
+        """
+        display_ordinal = cluster.ordinal + 1
         if cluster.person_name:
             return DATA_CENTER_CLUSTER_NAME.format(
-                ordinal=cluster.ordinal,
+                ordinal=display_ordinal,
                 person=cluster.person_name,
             )
-        return DATA_CENTER_CLUSTER_NAME_UNNAMED.format(ordinal=cluster.ordinal)
+        return DATA_CENTER_CLUSTER_NAME_UNNAMED.format(ordinal=display_ordinal)
 
     @classmethod
     def _cluster_card_text(cls, cluster: ClusterCardView) -> str:
@@ -703,9 +724,15 @@ class DataProcessingPage(QWidget):
         self._wall_model.load_photos(photos)
         if self._photo_services is not None:
             if photo_ids:
-                self._wall_model.set_status_badges(
-                    self._photo_services.status_badges(photo_ids),
-                )
+                badges = self._photo_services.status_badges(photo_ids)
+                # Owner 2026-11-23 交互审计：该代际被忽略的照片必须在墙面标出
+                # （覆盖识别/归档角标，与聚类结果对话框同文案）——此前只读
+                # detail.members 未消费 ignored_photo_ids，忽略状态不可见。
+                if detail is not None:
+                    for ignored_id in detail.ignored_photo_ids:
+                        if ignored_id in self._photos_by_id:
+                            badges[ignored_id] = CLUSTER_PAIRING_IGNORED_MARK
+                self._wall_model.set_status_badges(badges)
             for photo_id, photo in zip(photo_ids, photos):
                 self._photo_services.load_thumbnail(photo_id, photo.path.raw_path)
         self._wall_stack.setCurrentIndex(0 if photos else 1)

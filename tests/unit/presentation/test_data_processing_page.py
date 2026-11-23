@@ -127,7 +127,7 @@ def test_initial_view_shows_groups_only_without_any_photos(page, controller):
     assert page._group_list.count() == 2
     assert page._wall_model.rowCount() == 0
     card = page._group_list.item(0)
-    assert "簇03" in card.text() and "张三" in card.text() and "2 张照片" in card.text()
+    assert "簇04" in card.text() and "张三" in card.text() and "2 张照片" in card.text()  # ordinal 3 → 1 基显示
     assert text.DATA_CENTER_CARD_STATUS_CONFIRMED in card.text()
 
 
@@ -184,7 +184,7 @@ def test_click_group_opens_thumbnail_wall(page, controller, photo_services):
 
     assert page._views.currentIndex() == 1  # 照片视图
     assert page._wall_model.rowCount() == 2
-    assert "簇03" in page._cluster_title.text() and "2 张照片" in page._cluster_title.text()
+    assert "簇04" in page._cluster_title.text() and "2 张照片" in page._cluster_title.text()  # ordinal 3 → 1 基显示
     assert photo_services.status_badges.call_count == 1
     assert photo_services.load_thumbnail.call_count == 2
     assert controller.photos_for.call_count == 1  # 组内实体批量解析，不逐张查库
@@ -387,8 +387,9 @@ def test_roster_combo_lists_all_roster_and_batches(page, controller):
 
 
 def test_clustering_card_availability_follows_selection_and_busy(page, controller):
-    """运行键＝有特征数据且不忙；查看结果键＝有代际（迁移前语义：不受
-    忙碌门控——对话框非独占）；删除键＝有运行且服务注入且不忙。"""
+    """运行键＝有特征数据且不忙；查看结果键＝有代际且不忙（Owner 2026-11-23
+    交互审计：对话框内生成建议为写入操作，忙时须门控）；删除键＝有运行且
+    服务注入且不忙。"""
     controller.list_recognition_runs.return_value = [_run_stub(datetime(2026, 1, 1))]
 
     page.refresh_clustering()
@@ -402,7 +403,7 @@ def test_clustering_card_availability_follows_selection_and_busy(page, controlle
 
     page.set_busy(True)
     assert not page._cluster_run_button.isEnabled()
-    assert page._cluster_results_button.isEnabled()  # 查看不受忙碌门控
+    assert not page._cluster_results_button.isEnabled()  # 忙时门控
     page.set_busy(False)
     assert page._cluster_run_button.isEnabled()
 
@@ -454,3 +455,64 @@ def test_delete_run_record_dialog_flow(qtbot, controller, monkeypatch):
 def test_delete_run_record_no_service_disabled(page):
     """服务未注入 → 删除键禁用（最小测试上下文不静默无响应）。"""
     assert not page._delete_run_record_button.isEnabled()
+
+
+def test_constructor_read_failure_degrades_to_error_view(qtbot, controller):
+    """Owner 2026-11-23 交互审计 P1：构造期读取失败必须降级到内联错误页，
+    绝不逃逸阻断主窗口构建（注释承诺的 _show_error 边界曾缺失）。"""
+    controller.list_recognition_runs.side_effect = RuntimeError("startup db offline")
+    widget = DataProcessingPage(controller, None)
+    qtbot.addWidget(widget)
+
+    assert widget._views.currentIndex() == 3  # 内联错误/重试页
+    assert "startup db offline" in widget._error_state._detail_label.text()
+
+
+# ---- Owner 2026-11-23 交互审计：终审后刷新级联 ----
+
+def test_generation_combo_preserves_selection_with_fresh_uuid_instances(page, controller):
+    """代际刷新用值扫描恢复选择——SQLite 每次读取新建 UUID 实例（值相等但非
+    同一对象），findData 的 QVariant 比较会失败并重置到最新代际。"""
+    from uuid import UUID
+
+    newest_id, older_id = uuid4(), uuid4()
+    controller.list_runs.return_value = [
+        Mock(id=newest_id, created_at=datetime(2026, 2, 1), status="completed", member_count=3),
+        Mock(id=older_id, created_at=datetime(2026, 1, 1), status="completed", member_count=1),
+    ]
+    page.refresh()
+    page._run_combo.setCurrentIndex(1)  # 选旧代际
+
+    # 同一 id 值、全新 UUID 实例（模拟 SQLite 重读的对象重建）。
+    controller.list_runs.return_value = [
+        Mock(id=UUID(str(newest_id)), created_at=datetime(2026, 2, 1), status="completed", member_count=3),
+        Mock(id=UUID(str(older_id)), created_at=datetime(2026, 1, 1), status="completed", member_count=1),
+    ]
+    page.refresh()
+
+    assert page._run_combo.currentData() == older_id
+
+
+def test_ignored_photos_get_ignored_badge_on_wall(page, controller, photo_services):
+    """该代际被忽略的照片必须在墙面标出（覆盖识别/归档角标，同对话框文案）。"""
+    from dataclasses import replace
+
+    run_id = uuid4()
+    controller.list_runs.return_value = [Mock(id=run_id)]
+    cluster = _card(0, "甲", 1)
+    controller.list_cluster_cards.return_value = [cluster]
+    detail = _detail(cluster, 1)
+    ignored_id = detail.members[0].photo_id
+    detail = replace(detail, ignored_photo_ids=(ignored_id,))
+    controller.cluster_members.return_value = detail
+    controller.photo_for.side_effect = lambda photo_id: _entity(photo_id, "one.jpg")
+    photo_services.status_badges.return_value = {ignored_id: "已通过"}
+    page.refresh()
+
+    page._on_group_clicked(page._group_list.item(0))
+
+    badges = page._wall_model.data(
+        page._wall_model.index(0, 0),
+        __import__("photo_archiver.presentation.views.photo_list_model", fromlist=["STATUS_BADGE_ROLE"]).STATUS_BADGE_ROLE,
+    )
+    assert badges == text.CLUSTER_PAIRING_IGNORED_MARK
