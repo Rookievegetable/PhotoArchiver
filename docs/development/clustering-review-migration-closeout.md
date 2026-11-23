@@ -56,3 +56,16 @@ Owner 2026-11-22 提出两项修改目标并经三问裁定（AskUserQuestion �
 - **实现**：`AddPersonCommand.source_batch_id`（默认 None 兼容）；`add_person` 批次路径＝批次存在校验 + 末尾插入位计算 + `reorder_people` 同一 UoW 模式的 add + 全量绝对名次重排；页面 `_on_add_clicked` 携带 `_batch_filter`，状态栏用新文案 `PEOPLE_PAGE_ADDED_TO_BATCH`。
 - **测试**：服务 3 新用例（批次末尾插入+尾部顺移/空批次/不存在批次防御）+ 页面 1 新用例（归属/全库连续插入/列表末尾可见/来源批次列/状态文案/筛选保持）。
 - **门禁**：定向 67 全绿；串行全量 2232 passed / 8 skipped / 1 xfailed / 1 既有像素失败（基线问题，与本修复无关）；ruff 绿；mypy 绿（305 文件）。版本同步 2.9.17 → 2.9.18（`docs:` 提交随本小节）。
+
+## 7. 交互逻辑全面审计修复（2026-11-23 全修，`9e7a70d`..`35f456d`）
+
+- **触发**：Owner 实机报告「收起统计后没有展开统计按钮」，要求全面检查交互逻辑、先出报告再修。三路并行只读审计（人员页/数据中心/对话框与工作区）+ 逐项复核，确认 19 项缺陷，Owner 批示「全修」。
+- **报告项根因（离屏像素取证）**：统计开关 QToolButton 未选中态渲染为全透明/白底白字——展开态切换钮区域 615 非白像素，收起态 **0**（连文本都不渲染）；强制样式可绘；赋 `ROLE_SECONDARY` 后恢复可见（1344 像素）。修复＝`assign_role(self._stats_toggle, ROLE_SECONDARY)` + 像素回归测试。
+- **修复包与提交**（按文件分组 5 fix + 1 docs）：
+  - `9e7a70d` 人员页：统计开关角色化；选择语义四项（批次切换按 id 集合保存/恢复并清空失效选择、删除后 clearSelection、refresh 多选集合恢复（`setCurrentIndex(..., NoUpdate)` 防 setCurrentCell 清多选）、latest_generation 入降级 try）；按批次删除预选当前批次。
+  - `0a88976` 数据中心页：构造期 refresh_clustering 包 try/except；代际下拉 findData 改值扫描（SQLite 新建 UUID 实例致选择丢失）；缩略图墙消费 ignored_photo_ids 打「（已忽略）」徽标；查看结果纳入忙碌门控；簇编号统一 1 基。
+  - `20a2fe3` 配对对话框：生成建议名单空前置禁用+协调器 reserve 准入；确认无选中禁用；拒绝按「簇×目标人员」配对状态门控；批量通过空代际刷新状态（只读模式加配对守卫）。
+  - `6010a54` 窗口/工作区/文案：调序刷新筛选下拉（轻量路径）；终审 exec 后双刷新（卡片+人员页标记）；archive_guidance 仅在 pending_review_count>0 时指 review（新增 WORKSPACE_NOTHING_PENDING）；数据中心空态/人员页匹配统计说明文案同步。
+  - `35f456d` 人员补全：_person_display_names 重名附工号/部门/短 id 后缀区分，映射不再被 setdefault 覆盖成一条。
+- **门禁**：串行全量 **2252 passed / 8 skipped / 1 xfailed / 1 既有像素失败**（基线问题，与本轮无关）；ruff 绿；mypy 绿（305 文件）。版本同步 2.9.18 → 2.9.19（`docs:` 提交随本小节）。
+- **过程记录**：多选恢复初版被 `setCurrentCell` 清成单选（探针实证后改 `setCurrentIndex(..., NoUpdate)`）；新门控用例踩中 harness `add_generation` 返回 `(run, clusters)` 元组需解包、roster 按 id 字符串排序非插入序、代际下拉需先 `dialog.refresh()` 再切换——均已修用例后全绿。
