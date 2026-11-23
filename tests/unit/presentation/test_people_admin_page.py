@@ -1663,3 +1663,132 @@ def test_stats_content_contains_labels_and_card_stays_maxwidth_280(populated) ->
     ):
         assert getattr(page, attribute) in descendants
     assert page._stats_toggle.parent() is card
+
+
+def test_stats_toggle_stays_visible_after_collapse(populated) -> None:
+    """Owner 2026-11-23 现象回归：收起统计后切换钮必须仍渲染可见（边框+文本），
+    不能退化为全透明/白底白字（离屏像素取证：修复前收起态 0 非白像素）。"""
+    from PySide6.QtGui import QImage
+
+    page, _, _ = populated
+    page.resize(1200, 700)
+    page.show()
+    page._stats_toggle.setChecked(False)
+    card = page._stats_toggle.parentWidget()
+    img = card.grab().toImage().convertToFormat(QImage.Format.Format_RGB888)
+    t = page._stats_toggle
+    g = t.geometry()
+    nonwhite = sum(
+        1 for x in range(g.x(), g.x() + g.width())
+        for y in range(g.y(), g.y() + g.height())
+        if img.pixelColor(x, y).name() != "#ffffff"
+    )
+    assert nonwhite > 0, "收起态切换钮完全未渲染（0 非白像素）——已复现不可见缺陷"
+    assert t.isVisibleTo(page)
+    assert t.text() == text.PEOPLE_PAGE_STATS_EXPAND
+
+
+# ---- Owner 2026-11-23 交互审计：人员页选择语义 ----
+
+def test_batch_switch_does_not_transfer_selection_to_another_person(
+    populated, tmp_path: Path,
+) -> None:
+    """批次切换：目标不在新批次时清空选择（Qt 行索引选中不得落到另一人身上）。"""
+    page, _, repositories = populated
+    _import_batch_and_select(page, repositories, tmp_path, [
+        ("批张", "EA1"), ("批李", "EA2"),
+    ], tag="selswitch")
+    # 回全部批次，选中一个非该批次的人（张三）。
+    page._batch_combo.setCurrentIndex(0)
+    page._on_batch_selected(0)
+    zhang_row = next(
+        row for row in range(page._table.rowCount())
+        if page._table.item(row, 3).text() == "张三"
+    )
+    page._table.selectRow(zhang_row)
+    assert page._selected_person() is not None
+    assert page._selected_person().name == "张三"
+
+    # 切到第二批次（不含张三）→ 选择必须清空，不得选中该批次的人。
+    page._batch_combo.setCurrentIndex(1)
+    page._on_batch_selected(1)
+    assert page._table.selectionModel().selectedRows() == []
+
+
+def test_delete_selected_person_clears_selection(populated) -> None:
+    """删除所选后目标已不存在 → 清空选择，不留给后继者。"""
+    page, _, _ = populated
+    page._table.selectRow(1)  # 李四
+    assert page._selected_person().name == "李四"
+    page._delete_person.execute(
+        __import__(
+            "photo_archiver.application.commands", fromlist=["DeletePersonCommand"],
+        ).DeletePersonCommand(person_ids=(page._selected_person().id,))
+    )
+
+    page.refresh()
+
+    assert page._table.selectionModel().selectedRows() == []
+
+
+def test_refresh_preserves_multi_selection(populated) -> None:
+    """多选按 id 集合逐个恢复：refresh 后仍保留所有仍可见的选中行。"""
+    page, _, _ = populated
+    selection_model = page._table.selectionModel()
+    from PySide6.QtCore import QItemSelectionModel
+    for row in (0, 2):
+        selection_model.select(
+            page._table.model().index(row, 0),
+            QItemSelectionModel.SelectionFlag.Select
+            | QItemSelectionModel.SelectionFlag.Rows,
+        )
+    assert len(selection_model.selectedRows()) == 2
+
+    page.refresh()
+
+    selected_names = sorted(
+        page._table.item(index.row(), 3).text()
+        for index in selection_model.selectedRows()
+    )
+    assert selected_names == ["张三", "王五"]
+
+
+def test_match_marks_degrade_on_latest_generation_failure(populated, monkeypatch) -> None:
+    """latest_generation 读取失败 → 降级为「—」标记与统计空态，绝不中断整页刷新。"""
+    page, _, _ = populated
+    monkeypatch.setattr(
+        page._roster_stats, "latest_generation",
+        lambda: (_ for _ in ()).throw(RuntimeError("stats offline")),
+    )
+
+    page.refresh()  # 不得抛异常
+
+    assert page._match_marks_loaded is False
+    assert page._stats_empty_label.isVisibleTo(page)
+
+
+def test_delete_batch_dialog_preselects_current_batch(populated, monkeypatch, tmp_path: Path) -> None:
+    """Owner 2026-11-23 交互审计：按批次删除预览必须预选当前筛选批次，
+    不得默认第一个批次（误删防护）。"""
+    page, _, repositories = populated
+    _import_batch_and_select(page, repositories, tmp_path, [
+        ("批张", "EA1"), ("批李", "EA2"),
+    ], tag="preselect")
+    current_batch_id = page._batch_filter
+    assert current_batch_id is not None
+
+    captured = {}
+    fake_dialog = type("D", (), {
+        "exec": lambda self: 0,
+    })()
+    def factory(*args, **kwargs):
+        captured.update(kwargs)
+        return fake_dialog
+    monkeypatch.setattr(
+        "photo_archiver.presentation.views.people_admin_page.BatchPersonDeletionDialog",
+        factory,
+    )
+
+    page._on_delete_batch_clicked()
+
+    assert captured.get("preselect_batch_id") == current_batch_id

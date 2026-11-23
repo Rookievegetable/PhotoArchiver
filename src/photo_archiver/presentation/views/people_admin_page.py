@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from loguru import logger
-from PySide6.QtCore import QSize, Qt, QSignalBlocker, Signal
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QSignalBlocker, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -532,6 +532,10 @@ class PeopleAdminPage(QWidget):
         self._stats_toggle.setCheckable(True)
         self._stats_toggle.setChecked(True)
         self._stats_toggle.setAutoRaise(True)
+        # Owner 2026-11-23 现象修复：未选中态（收起）回退原生渲染后完全不可见
+        # （离屏取证：展开态 615 非白像素 / 收起态 0）——赋 secondary 角色让
+        # 按钮在收起态仍有边框与底色，展开/收起两种状态均可辨可点。
+        assign_role(self._stats_toggle, ROLE_SECONDARY)
         self._stats_toggle.toggled.connect(self._on_stats_toggled)
         title_row.addWidget(self._stats_toggle)
         stats_layout.addLayout(title_row)
@@ -587,14 +591,14 @@ class PeopleAdminPage(QWidget):
         which after 「上移/下移」 is somebody else — so the next click moved the
         wrong person.
         """
-        selected_id = self._selected_person_id()
+        selected_ids = self._selected_person_ids()
         roster = self._manage_people.roster()
         self._rows = list(roster.people)
         self._batches = roster.batches
         self._load_match_marks()
         self._render_batch_combo()
         self._render_rows()
-        self._restore_selection(selected_id)
+        self._restore_selections(selected_ids)
         self._refresh_stats()
 
     def _load_match_marks(self) -> None:
@@ -607,11 +611,13 @@ class PeopleAdminPage(QWidget):
         """
         self._matched_ids = set()
         self._match_marks_loaded = False
-        latest = self._roster_stats.latest_generation()
-        if latest is None or latest.recognition_run_id is None:
-            return
-        run_id = latest.recognition_run_id
         try:
+            # Owner 2026-11-23 交互审计：latest_generation 也是一次仓储读取
+            # （可能失败）——必须落在降级边界内，绝不让异常逃逸中断整页刷新。
+            latest = self._roster_stats.latest_generation()
+            if latest is None or latest.recognition_run_id is None:
+                return
+            run_id = latest.recognition_run_id
             self._matched_ids = self._roster_stats.matched_person_ids(run_id)
             self._match_marks_loaded = True
         except Exception as exc:  # noqa: BLE001  UI boundary: degrade, log, no crash
@@ -684,14 +690,44 @@ class PeopleAdminPage(QWidget):
         person = self._selected_person()
         return person.id if person is not None else None
 
-    def _restore_selection(self, person_id: UUID | None) -> None:
-        """Re-select ``person_id`` when it is still part of the visible roster."""
-        if person_id is None:
-            return
+    def _selected_person_ids(self) -> list[UUID]:
+        """Return the ids behind ALL selected rows（多选语义）."""
+        people = self.visible_people()
+        ids: list[UUID] = []
+        for index in self._table.selectionModel().selectedRows():
+            if 0 <= index.row() < len(people):
+                person_id = people[index.row()].id
+                if person_id is not None:
+                    ids.append(person_id)
+        return ids
+
+    def _restore_selections(self, person_ids: Sequence[UUID]) -> None:
+        """Re-select the given ids wherever they remain in the visible roster.
+
+        Owner 2026-11-23 交互审计：目标人员已不在可见名单（被删除/切批次后
+        不在当前批次）时必须**清空选择**——Qt 保留的行索引选中会落到另一人
+        身上，使编辑/删除/移动误伤未选中的人。多选按 id 集合逐个恢复。
+        """
+        wanted = {pid for pid in person_ids if pid is not None}
+        selection_model = self._table.selectionModel()
+        selection_model.clearSelection()
+        first_index: int | None = None
         for index, person in enumerate(self.visible_people()):
-            if person.id == person_id:
-                self._focus_row(index)
-                return
+            if person.id in wanted:
+                if first_index is None:
+                    first_index = index
+                selection_model.select(
+                    self._table.model().index(index, 0),
+                    QItemSelectionModel.SelectionFlag.Select
+                    | QItemSelectionModel.SelectionFlag.Rows,
+                )
+        if first_index is not None:
+            # setCurrentCell 会把多选清成单选（实测）——用 NoUpdate 仅移动
+            # 当前项，保留已恢复的多选集合。
+            selection_model.setCurrentIndex(
+                self._table.model().index(first_index, _COLUMN_NAME),
+                QItemSelectionModel.SelectionFlag.NoUpdate,
+            )
 
     def _focus_row(self, index: int) -> None:
         """Select row ``index``, make it the current row and reveal it.
@@ -954,9 +990,16 @@ class PeopleAdminPage(QWidget):
     # ── Batch review ────────────────────────────────────────────────────
 
     def _on_batch_selected(self, _index: int) -> None:
-        """Switch the batch view and re-render（批次视图可调序；全部批次只读）."""
+        """Switch the batch view and re-render（批次视图可调序；全部批次只读）.
+
+        Owner 2026-11-23 交互审计：切换批次前按 id 集合保存选择，重渲染后仅
+        在新批次仍可见的人员上恢复——绝不把行索引选中落到另一人身上（目标
+        不在新批次时清空选择）。
+        """
+        selected_ids = self._selected_person_ids()
         self._batch_filter = self._batch_combo.currentData()
         self._render_rows()
+        self._restore_selections(selected_ids)
 
     # ── Add / edit / delete ─────────────────────────────────────────────
 
@@ -1059,12 +1102,18 @@ class PeopleAdminPage(QWidget):
         self._after_mutation(text.PEOPLE_PAGE_DELETED.format(name=person_name))
 
     def _on_delete_batch_clicked(self) -> None:
-        """按导入批次删除人员（界面优化 §4.3；预览+二次确认+可选清理）。"""
+        """按导入批次删除人员（界面优化 §4.3；预览+二次确认+可选清理）.
+
+        Owner 2026-11-23 交互审计：预览默认批次必须是**当前筛选批次**——
+        此前不传 preselect_batch_id，对话框停在第一个批次，用户在当前批次
+        视图中直接确认即误删另一批次的成员。
+        """
         if not self._batches:
             self._warn(text.PEOPLE_PAGE_EMPTY)
             return
         dialog = BatchPersonDeletionDialog(
-            self._manage_people, self._delete_person, parent=self,
+            self._manage_people, self._delete_person,
+            preselect_batch_id=self._batch_filter, parent=self,
         )
         if not dialog.exec():
             return
