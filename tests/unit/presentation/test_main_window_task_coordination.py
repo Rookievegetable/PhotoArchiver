@@ -614,3 +614,27 @@ def test_roster_batch_from_parameters_ignores_malformed_value():
     assert MainWindow._roster_batch_from_parameters(cluster_run) is None
     empty = FaceClusterRun(recognition_run_id=uuid4(), algorithm_version="v1")
     assert MainWindow._roster_batch_from_parameters(empty) is None
+
+
+def test_cluster_results_dialog_exec_refreshes_pages(window, monkeypatch):
+    """Owner 2026-11-23 交互审计：终审对话框关闭后——数据中心卡片与人员页
+    匹配标记/统计必须重读（此前停留在打开前的陈旧状态）。"""
+    import photo_archiver.presentation.views.cluster_results_dialog as crd
+    from photo_archiver.domain import RecognitionRun
+
+    run = RecognitionRun(parameters={})
+    window._context.repositories.recognition_runs.add_run(run)
+    window._data_processing_page.refresh_clustering()
+    page_refresh = Mock()
+    marks_refresh = Mock()
+    monkeypatch.setattr(window._data_processing_page, "refresh", page_refresh)
+    monkeypatch.setattr(window._people_admin_page, "refresh_match_state", marks_refresh)
+    real_exec = crd.ClusterResultsDialog.exec
+    crd.ClusterResultsDialog.exec = lambda self: 1
+    try:
+        window._on_cluster_results_clicked()
+    finally:
+        crd.ClusterResultsDialog.exec = real_exec
+
+    page_refresh.assert_called_once_with()
+    marks_refresh.assert_called_once_with()

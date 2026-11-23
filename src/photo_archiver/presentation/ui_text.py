@@ -164,15 +164,16 @@ PEOPLE_PAGE_COL_NOTE = "备注"
 PEOPLE_PAGE_COL_BATCH = "来源批次"
 PEOPLE_PAGE_COL_MATCH_STATUS = "匹配状态"
 # P4（D3-A）：人员行「匹配状态」按统计锚点（最新代际）的当前有效决策判定。
+# Owner 2026-11-23 交互审计：锚点已改为**全库最新聚类代际**（聚类卡迁出后
+# 本页不再有运行选择上下文），文案同步去「当前识别运行」表述。
 PEOPLE_PAGE_MATCH_STATUS_MARKED = "已匹配"
 PEOPLE_PAGE_MATCH_STATUS_UNMATCHED = "未匹配"
 PEOPLE_PAGE_MATCH_STATUS_NONE = "—"
 PEOPLE_PAGE_MATCH_STATUS_TOOLTIP = (
-    "按统计锚点（当前识别运行的最新聚类代际）的当前有效决策判定：该代际无"
-    "此人员的有效决策即显示「未匹配」；当前运行尚无聚类代际时无判定数据"
-    "（显示「—」）。"
+    "按统计锚点（全库最新聚类代际）的当前有效决策判定：该代际无此人员的有效"
+    "决策即显示「未匹配」；全库尚无聚类代际时无判定数据（显示「—」）。"
 )
-# P4：右侧统计面板（锚点 = 当前识别运行的最新聚类代际；批次筛选不联动）。
+# P4：右侧统计面板（锚点 = 全库最新聚类代际；批次筛选不联动）。
 PEOPLE_PAGE_STATS_TITLE = "统计"
 PEOPLE_PAGE_STATS_ANCHOR_LABEL = "统计锚点：{anchor}（最新代际）"
 PEOPLE_PAGE_STATS_PHOTO_COUNT = "照片数：{count}"
@@ -180,11 +181,11 @@ PEOPLE_PAGE_STATS_FACE_COUNT = "人脸数：{count}"
 PEOPLE_PAGE_STATS_MATCHED_COUNT = "已匹配人物数：{count}"
 PEOPLE_PAGE_STATS_UNMATCHED_COUNT = "未匹配人物数：{count}"
 PEOPLE_PAGE_STATS_CALIBER_NOTE = (
-    "口径：统计锚点为当前识别运行的最新聚类代际；人员域与聚类域分离，"
+    "口径：统计锚点为全库最新聚类代际；人员域与聚类域分离，"
     "「来源批次」筛选不联动本面板。"
 )
 PEOPLE_PAGE_STATS_EMPTY_NO_RUN = "尚无识别运行，暂无统计。"
-PEOPLE_PAGE_STATS_EMPTY_NO_GENERATION = "当前识别运行尚无聚类代际，暂无统计。"
+PEOPLE_PAGE_STATS_EMPTY_NO_GENERATION = "全库尚无聚类代际，暂无统计。"
 PEOPLE_PAGE_STATS_EMPTY_NO_ROSTER = "名单为空，暂无统计。"
 PEOPLE_PAGE_STATS_UNAVAILABLE = "统计服务不可用。"
 # 组/序列（阶段 2 方案 a）单元格 tooltip：说明派生依据（纯只读展示值）。
@@ -365,10 +366,12 @@ DATA_CENTER_ERROR_DETAIL = "读取聚类数据时出现问题，请重试。详�
 DATA_CENTER_RETRY_BUTTON = "重试"
 # Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：聚类卡迁入本页——空态
 # 改为页内引导（选择特征数据运行聚类），不再外跳人员页。
+# Owner 2026-11-23 交互审计：浏览口径已升级为全部簇，文案同步。
 DATA_CENTER_EMPTY_TITLE = "暂无可展示的簇"
 DATA_CENTER_EMPTY_DETAIL = (
-    "选择上方特征数据并点击「运行人脸聚类」开始；聚类完成后在「查看聚类结果」"
-    "中完成配对终审，通过的簇在此浏览，并可在「数据工具 · 导出数据」导出。"
+    "选择上方特征数据并点击「运行人脸聚类」开始；聚类完成后这里展示全部簇及其"
+    "指派状态（含未终审簇），可在「查看聚类结果」中完成配对终审，通过的簇可在"
+    "「数据工具 · 导出数据」导出。"
 )
 # 人员名单下拉（阶段 2：聚类界面支持选择名单口径——全部名单或指定导入批次）。
 DATA_CENTER_ROSTER_LABEL = "人员名单"
@@ -875,6 +878,8 @@ SCAN_ANALYZE_CANCELLED_NOTE = "特征提取已在取消请求后跳过。"
 WORKSPACE_ROOT_UNAVAILABLE = "归档根目录未配置或不可用；请前往「设置」选择可写目录。"
 # Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：终审动作所在页改为数据处理中心。
 WORKSPACE_ARCHIVE_EMPTY = "暂无可归档照片；请在「数据处理中心」完成配对终审。已归档照片不会重复归档。"
+# Owner 2026-11-23 交互审计：无待终审且无可归档时不再给「完成终审」空指引。
+WORKSPACE_NOTHING_PENDING = "当前没有待处理任务。"
 WORKSPACE_ARCHIVE_READY = "有 {count} 张照片可归档；选中照片时仅归档选区。"
 WORKSPACE_NEXT_IMPORT = "下一步：导入人员"
 WORKSPACE_NEXT_SCAN = "扫描文件夹（登记并提取特征）"

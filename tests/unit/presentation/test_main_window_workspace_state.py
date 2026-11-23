@@ -402,8 +402,9 @@ def test_model_next_button_shows_help_without_starting_recognition(workspace, mo
 
 
 def test_order_only_people_change_skips_filter_axis_and_snapshot(workspace, monkeypatch):
-    """P0-2 回归：纯顺序变化（上移/下移、拖拽）只更新状态栏——筛选轴、就绪快照与
-    页面重渲染全部跳过（页面在发射信号前已自行刷新）。"""
+    """P0-2 回归 + Owner 2026-11-23 交互审计：纯顺序变化（上移/下移、拖拽）
+    **筛选轴随名单顺序重填**（名单顺序即筛选展示顺序——原实现跳过导致筛选
+    下拉停在旧序）；就绪快照与页面重渲染仍跳过（页面已自行刷新）。"""
     window = workspace.window
     workspace.query.reset_mock()
     filter_refresh = Mock()
@@ -413,7 +414,7 @@ def test_order_only_people_change_skips_filter_axis_and_snapshot(workspace, monk
 
     window._on_people_changed(False)
 
-    filter_refresh.assert_not_called()
+    filter_refresh.assert_called_once()
     page_refresh.assert_not_called()
     workspace.query.assert_not_called()
 
@@ -433,3 +434,39 @@ def test_structural_people_change_skips_the_pages_own_second_refresh(workspace, 
     filter_refresh.assert_called_once()
     page_refresh.assert_not_called()
     workspace.query.assert_called_once_with(workspace.root)
+
+
+def test_archive_guidance_skips_review_when_nothing_pending(workspace):
+    """Owner 2026-11-23 交互审计：无待终审且无可归档时不再给「完成终审」空指引。"""
+    from photo_archiver.application.dtos.workspace import ModelAvailability, WorkspaceStatus
+    from photo_archiver.presentation import ui_text as text
+
+    status = WorkspaceStatus(
+        has_persons=True, has_photos=True, pending_match_count=0,
+        pending_review_count=0, archivable_count=0, archive_root_available=True,
+        model_availability=ModelAvailability.AVAILABLE,
+    )
+    workspace.state.value = status
+    workspace.window._refresh_workspace_state()
+    guidance = workspace.window._workspace_controller.archive_guidance()
+
+    assert guidance.next_action is None
+    assert guidance.tooltip == text.WORKSPACE_NOTHING_PENDING
+
+
+def test_archive_guidance_still_points_to_review_when_pending(workspace):
+    """有待终审但无可归档照片时，仍指引完成终审（语义不回归）。"""
+    from photo_archiver.application.dtos.workspace import ModelAvailability, WorkspaceStatus
+    from photo_archiver.presentation import ui_text as text
+
+    status = WorkspaceStatus(
+        has_persons=True, has_photos=True, pending_match_count=0,
+        pending_review_count=3, archivable_count=0, archive_root_available=True,
+        model_availability=ModelAvailability.AVAILABLE,
+    )
+    workspace.state.value = status
+    workspace.window._refresh_workspace_state()
+    guidance = workspace.window._workspace_controller.archive_guidance()
+
+    assert guidance.next_action == "review"
+    assert guidance.tooltip == text.WORKSPACE_ARCHIVE_EMPTY

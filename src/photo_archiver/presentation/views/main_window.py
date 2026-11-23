@@ -854,12 +854,18 @@ class MainWindow(QMainWindow):
         catalog nor the readiness snapshot, and the page has already
         re-rendered itself before emitting — refreshing any of them again
         doubled every 上移/下移 click (probe ⑥).
+
+        Owner 2026-11-23 交互审计修复：纯调序虽不改动人员目录，但**名单顺序
+        即照片库人员筛选下拉的展示顺序**（ui_text 明示）——筛选轴必须随调序
+        重填（refresh_page=False 为轻量路径：一次名单读取+下拉重填，不重建
+        表格）；工作区快照（只读统计）仍跳过。
         """
         page = self._pages.widget(2)
         message = page.last_message() if isinstance(page, PeopleAdminPage) else ""
         if message:
             self._status_label.setText(message)
         if not structure_changed:
+            self._refresh_filter_persons(refresh_page=False)
             return
         self._refresh_filter_persons(refresh_page=False)
         self._refresh_workspace_state()
@@ -2257,6 +2263,11 @@ class MainWindow(QMainWindow):
             # 名单口径＝数据中心聚类卡当前所选（全部名单＝None，回退全库）。
             source_batch_id=self._data_processing_page.selected_roster_batch_id(),
         ).exec()
+        # Owner 2026-11-23 交互审计：对话框内的终审/生成建议已落库——返回后
+        # 必须重读两处展示：数据中心卡片（指派状态/人名）与人员页匹配标记/
+        # 统计（全库最新代际锚点），否则停留在打开前的陈旧状态。
+        self._data_processing_page.refresh()
+        self._people_admin_page.refresh_match_state()
 
     # ------------------------------------------------------------------
     # Phase 5 Commit 1: Export UI wiring

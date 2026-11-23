@@ -72,7 +72,11 @@ class WorkspaceController:
         if not status.archive_root_available:
             return ActionGuidance(False, text.WORKSPACE_ROOT_UNAVAILABLE, "settings")
         if not status.archivable_count:
-            return ActionGuidance(False, text.WORKSPACE_ARCHIVE_EMPTY, "review")
+            # Owner 2026-11-23 交互审计：无可归档照片时，仅当仍有待终审才指引
+            # 终审——全处理完毕（无待终审）再给「完成终审」是空指引。
+            if status.pending_review_count:
+                return ActionGuidance(False, text.WORKSPACE_ARCHIVE_EMPTY, "review")
+            return ActionGuidance(False, text.WORKSPACE_NOTHING_PENDING)
         return ActionGuidance(
             True,
             text.WORKSPACE_ARCHIVE_READY.format(count=status.archivable_count),
