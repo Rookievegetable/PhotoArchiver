@@ -158,3 +158,47 @@ def test_roster_counts_people_per_source_batch() -> None:
     assert [p.name for p in roster.people] == ["张三", "李四"]
     assert len(roster.batches) == 1
     assert roster.batches[0].person_count == 1  # 李四不在批次计数内
+
+
+# ---- Owner 2026-11-23：批次视图新增归属所选批次并插入批次范围末尾 ----
+
+def test_add_person_with_batch_inserts_at_batch_range_end() -> None:
+    """批次新增＝归属该批次 + 插入批次范围末尾 + 尾部单事务绝对重排。
+
+    roster [甲(批A), 乙(批B), 丙(手工)] 后新增 丁(批A) → [甲, 丁, 乙, 丙]，
+    名次 1..4 连续；乙/丙相对顺序不变。
+    """
+    batch_a = ImportBatch(file_name="a.txt", file_hash="ha", source_type="txt")
+    batch_b = ImportBatch(file_name="b.txt", file_hash="hb", source_type="txt")
+    service, people = _service([batch_a, batch_b])
+    service.add_person(AddPersonCommand(name="甲", source_batch_id=batch_a.id))
+    service.add_person(AddPersonCommand(name="乙", source_batch_id=batch_b.id))
+    service.add_person(AddPersonCommand(name="丙"))  # 手工新增（全部批次视图路径）
+
+    second = service.add_person(AddPersonCommand(name="丁", source_batch_id=batch_a.id))
+
+    ordered = people.list_all()
+    assert [p.name for p in ordered] == ["甲", "丁", "乙", "丙"]
+    assert second.source_batch_id == batch_a.id
+    assert [p.roster_order for p in ordered] == [1, 2, 3, 4]
+
+
+def test_add_person_to_empty_batch_appends_with_batch_membership() -> None:
+    """空批次（无成员）→ 追加全库末尾并归属该批次。"""
+    batch = ImportBatch(file_name="a.txt", file_hash="ha", source_type="txt")
+    service, people = _service([batch])
+    service.add_person(AddPersonCommand(name="丙"))
+
+    member = service.add_person(AddPersonCommand(name="甲", source_batch_id=batch.id))
+
+    assert member.source_batch_id == batch.id
+    assert [p.name for p in people.list_all()] == ["丙", "甲"]
+    assert member.roster_order == 2
+
+
+def test_add_person_rejects_unknown_batch() -> None:
+    """所选批次不存在（防御）→ 校验失败，不落悬空归属、不产生写入。"""
+    service, people = _service()
+    with pytest.raises(ValidationError, match="所选名单批次不存在"):
+        service.add_person(AddPersonCommand(name="甲", source_batch_id=uuid4()))
+    assert people.list_all() == []

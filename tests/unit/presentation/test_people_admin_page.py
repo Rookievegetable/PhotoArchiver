@@ -255,6 +255,46 @@ def test_add_button_opens_dialog_and_appends(populated, monkeypatch) -> None:
     assert page._table.rowCount() == 4
 
 
+def test_add_button_in_batch_view_assigns_selected_batch(
+    populated, monkeypatch, tmp_path: Path,
+) -> None:
+    """Owner 2026-11-23（批次视图新增归属修复）：选中来源批次后新增——
+    新人归属该批次、插入批次范围末尾（全库连续）、批次视图立即可见于列表
+    末尾、来源批次列显示批次文件名、状态栏「加入当前批次」、筛选保持。"""
+    page, _, repositories = populated
+    batch_file = _import_batch_and_select(page, repositories, tmp_path, [
+        ("批张", "EA1"), ("批李", "EA2"),
+    ], tag="addsel")
+    batch_id = page._batch_filter
+    assert batch_id is not None
+
+    dialog_stub = type("D", (), {
+        "exec": lambda self: 1,
+        "values": lambda self: {"name": "新人甲", "identity": "", "department": "", "note": ""},
+    })()
+    monkeypatch.setattr(
+        "photo_archiver.presentation.views.people_admin_page.PersonEditDialog",
+        lambda *a, **k: dialog_stub,
+    )
+
+    page._add_button.click()
+
+    added = next(p for p in repositories.people.list_all() if p.name == "新人甲")
+    assert added.source_batch_id == batch_id
+    # 全库顺序＝批次范围末尾插入（尾部顺移，其余相对顺序不变）。
+    assert [p.name for p in repositories.people.list_all()] == [
+        "张三", "李四", "王五", "批张", "批李", "新人甲",
+    ]
+    # 批次视图末尾立即可见（筛选保持，新人归属批次自然入列）。
+    assert page._batch_filter == batch_id
+    names = [page._table.item(row, 3).text() for row in range(page._table.rowCount())]
+    assert names == ["批张", "批李", "新人甲"]
+    # 来源批次列＝批次文件名（不再是「手工新增」）。
+    source_cell = page._table.item(page._table.rowCount() - 1, 7).text()
+    assert batch_file in source_cell
+    assert "加入当前批次" in page.last_message()
+
+
 def test_validation_error_is_shown_without_write(populated, monkeypatch) -> None:
     page, _, repositories = populated
     shown = Mock(return_value=0)

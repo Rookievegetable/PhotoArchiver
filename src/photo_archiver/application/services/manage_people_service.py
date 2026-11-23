@@ -66,12 +66,21 @@ class ManagePeopleService:
     def add_person(self, command: AddPersonCommand) -> Person:
         """Create one person and append them to the end of the roster.
 
+        Owner 2026-11-23 裁决（批次视图新增归属修复）：
+        ``source_batch_id`` 非空时新人归属该批次并**插入批次范围末尾**
+        （全库顺序中该批次最后一员之后，尾部人员经单事务绝对重排顺移——
+        批次成员在「全部批次」视图中始终连续）；``None`` 时保持历史行为
+        （手工新增、``roster_order=max+1``、无批次归属）。
+
         Raises:
             ValidationError: The person fields are invalid or the identity is
-                already registered.
+                already registered, or the selected batch no longer exists.
         """
         identity = self._identity_or_none(command.identity)
         self._ensure_identity_available(identity)
+        batch_id = command.source_batch_id
+        if batch_id is not None:
+            self._ensure_batch_exists(batch_id)
         try:
             person = Person(
                 name=command.name,
@@ -79,12 +88,49 @@ class ManagePeopleService:
                 department=command.department,
                 note=command.note,
                 roster_order=(self._people.max_roster_order() or 0) + 1,
+                source_batch_id=batch_id,
             )
         except ValidationError as exc:
             raise self._localized_validation(exc) from exc
-        self._people.add(person)
+        if batch_id is None:
+            self._people.add(person)
+        else:
+            self._insert_into_batch(person, batch_id)
         logger.info("AUDIT add-person actor=local-user person_id={} name={}", person.id, person.name)
         return person
+
+    def _ensure_batch_exists(self, batch_id: UUID) -> None:
+        """Reject a dangling batch reference before any write happens."""
+        if all(batch.id != batch_id for batch in self._import_batches.list_batches()):
+            raise ValidationError("所选名单批次不存在")
+
+    def _insert_into_batch(self, person: Person, batch_id: UUID) -> None:
+        """Insert at the end of the batch's global range; renumber in one UoW.
+
+        插入位＝全库顺序中该批次最后一员索引 +1（空批次 → 全库末尾）；
+        全量绝对名次复用 ``reorder_people`` 的仓储路径（尾部顺移，其余
+        人员相对顺序不变）。事务模式与 ``reorder_people`` 一致：UoW 存在
+        时包裹，缺省时顺序执行。
+        """
+        ordered = list(self._people.list_all())
+        insert_index = len(ordered)
+        for index in range(len(ordered) - 1, -1, -1):
+            if ordered[index].source_batch_id == batch_id:
+                insert_index = index + 1
+                break
+        ordered.insert(insert_index, person)
+        person.roster_order = insert_index + 1
+        orders = [
+            (p.id, position) for position, p in enumerate(ordered, 1)
+            if p.id is not None  # 持久化实体恒有 id（类型收窄，语义无过滤）
+        ]
+        if self._unit_of_work is not None:
+            with self._unit_of_work:
+                self._people.add(person)
+                self._people.reorder(orders)
+        else:
+            self._people.add(person)
+            self._people.reorder(orders)
 
     def edit_person(self, command: EditPersonCommand) -> Person:
         """Replace one existing person's editable fields.

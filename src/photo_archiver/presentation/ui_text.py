@@ -207,6 +207,8 @@ PEOPLE_PAGE_NOTE_LABEL = "备注"
 PEOPLE_PAGE_SAVE_BUTTON = "保存"
 PEOPLE_PAGE_CANCEL_BUTTON = "取消"
 PEOPLE_PAGE_ADDED = "已新增「{name}」，排在名单末尾。"
+# Owner 2026-11-23（批次视图新增归属修复）：选中来源批次时新增的提示。
+PEOPLE_PAGE_ADDED_TO_BATCH = "已新增「{name}」，加入当前批次并排在批次末尾。"
 PEOPLE_PAGE_EDITED = "已保存「{name}」的修改。"
 PEOPLE_PAGE_REORDERED = "名单顺序已保存（{count} 人）。"
 PEOPLE_PAGE_REORDER_HINT = (

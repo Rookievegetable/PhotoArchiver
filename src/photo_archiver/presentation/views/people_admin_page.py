@@ -961,18 +961,30 @@ class PeopleAdminPage(QWidget):
     # ── Add / edit / delete ─────────────────────────────────────────────
 
     def _on_add_clicked(self) -> None:
-        """Collect a new person and append them to the roster."""
+        """Collect a new person and append them to the roster.
+
+        Owner 2026-11-23（批次视图新增归属修复）：选中「来源批次」时新人
+        归属该批次并插入批次范围末尾（状态栏同步「加入当前批次」）；全部
+        批次视图＝None，走原「手工新增、排全库末尾」路径。
+        """
         dialog = PersonEditDialog(parent=self)
         if not dialog.exec():
             return
         values = dialog.values()
         try:
-            person = self._manage_people.add_person(AddPersonCommand(**values))
+            person = self._manage_people.add_person(AddPersonCommand(
+                **values, source_batch_id=self._batch_filter,
+            ))
         except ValidationError as exc:
             self._warn(text.PEOPLE_PAGE_SAVE_FAILED.format(detail=exc))
             return
         logger.info("People page added person {}", person.id)
-        self._after_mutation(text.PEOPLE_PAGE_ADDED.format(name=person.name))
+        message = (
+            text.PEOPLE_PAGE_ADDED_TO_BATCH.format(name=person.name)
+            if self._batch_filter is not None
+            else text.PEOPLE_PAGE_ADDED.format(name=person.name)
+        )
+        self._after_mutation(message)
 
     def _on_edit_selected_clicked(self) -> None:
         """编辑选中行的人员资料（工具栏入口；§4.1 去行内操作列）。"""
