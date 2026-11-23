@@ -303,13 +303,17 @@ class FilterBar(QWidget):
                     self._person_combo.addItem(person.name, str(person.id))
         finally:
             self._person_combo.blockSignals(False)
-        # 搜索补全的数据源与名称→id 映射同步重建（同名人员取首个 id，
-        # 与补全激活的既有限制一致）。
-        self._person_names = [p.name for p in persons if p.id is not None]
+        # 搜索补全的数据源与名称→id 映射同步重建。
+        # Owner 2026-11-23 交互审计：同名人员补全激活曾恒落到首个 id（setdefault
+        # 覆盖）——重名时补全显示名附工号/部门后缀区分，映射同名不同人各归各 id。
+        self._person_names = _person_display_names(persons)
         self._person_ids_by_name = {}
-        for person in persons:
-            if person.id is not None:
-                self._person_ids_by_name.setdefault(person.name, str(person.id))
+        for display, person in zip(
+            self._person_names,
+            (person for person in persons if person.id is not None),
+            strict=True,
+        ):
+            self._person_ids_by_name[display] = str(person.id)
         self._person_completer_model.setStringList(self._person_names)
         restore_index = self._person_combo.findData(selected_id)
         # 找不回原选择（含此前本就未选中）→ 回落未选中占位态（-1）。
@@ -479,3 +483,26 @@ class FilterBar(QWidget):
         self._from_edit.setDateTime(QDateTime.currentDateTime().addYears(-1))
         self._to_edit.setDateTime(QDateTime.currentDateTime())
         self._emit_criteria()
+
+
+def _person_display_names(persons: Sequence[Person]) -> list[str]:
+    """同名人员补全显示名去重（Owner 2026-11-23 交互审计）.
+
+    姓名重名时附工号（无工号附部门，再缺附短 id）后缀区分——补全激活按显示名
+    精确映射到各自 id，不再恒落到同名首个 id。返回顺序与 ``set_persons`` 供给
+    顺序一致（roster 顺序），且与 ``_person_ids_by_name`` 的 zip 对齐。
+    """
+    counts: dict[str, int] = {}
+    for person in persons:
+        counts[person.name] = counts.get(person.name, 0) + 1
+    names: list[str] = []
+    for person in persons:
+        if counts[person.name] <= 1:
+            names.append(person.name)
+            continue
+        suffix = (
+            person.identity.value if person.identity is not None
+            else person.department or str(person.id)[:8]
+        )
+        names.append(f"{person.name}（{suffix}）")
+    return names

@@ -550,3 +550,38 @@ def test_invalid_range_keeps_previous_summary_and_count(qtbot) -> None:
     assert bar._date_warning_label.isVisible()
     assert bar._summary_label.text() == summary_before  # 仍反映生效筛选
     assert bar._count_label.text() == text.FILTER_RESULT_COUNT.format(count=3)
+
+
+def test_person_completion_distinguishes_duplicate_names(qtbot) -> None:
+    """Owner 2026-11-23 交互审计：同名人员补全显示名附工号/部门后缀区分，
+    激活落到各自 id（不再恒落首个 id）。"""
+    from photo_archiver.domain import Person
+    from photo_archiver.domain.value_objects import PersonIdentity
+
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+    first = Person(name="张三", identity=PersonIdentity("E001"))
+    second = Person(name="张三", identity=PersonIdentity("E002"))
+    bar.set_persons([first, second])
+
+    assert len(bar._person_ids_by_name) == 2  # 不再被 setdefault 覆盖成一条
+    displays = set(bar._person_ids_by_name)
+    assert "张三（E001）" in displays
+    assert "张三（E002）" in displays
+
+    bar._on_person_completion_activated("张三（E002）")
+    assert bar._person_combo.currentData() == str(second.id)
+
+
+def test_person_completion_unique_names_unchanged(qtbot) -> None:
+    """无重名时补全显示名保持原姓名（行为不回归）。"""
+    from photo_archiver.domain import Person
+
+    bar = FilterBar()
+    qtbot.addWidget(bar)
+    person = Person(name="李四")
+    bar.set_persons([person])
+
+    assert list(bar._person_ids_by_name) == ["李四"]
+    bar._on_person_completion_activated("李四")
+    assert bar._person_combo.currentData() == str(person.id)
