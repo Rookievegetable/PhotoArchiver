@@ -423,6 +423,11 @@ class ClusterResultsDialog(QDialog):
         person_row.addWidget(QLabel(text.CLUSTER_PAIRING_PERSON_LABEL, pane))
         self._person_combo = QComboBox(pane)
         self._person_combo.setMinimumWidth(200)
+        # Owner 2026-11-23 交互审计：目标人员切换 → 确认/拒绝启停联动（拒绝
+        # 键按「簇×目标人员」配对状态门控）。
+        self._person_combo.currentIndexChanged.connect(
+            self._refresh_confirm_button_state,
+        )
         person_row.addWidget(self._person_combo)
         self._confirm_button = QPushButton(text.CLUSTER_PAIRING_CONFIRM_BUTTON, pane)
         self._confirm_button.clicked.connect(self._on_confirm_clicked)
@@ -516,8 +521,9 @@ class ClusterResultsDialog(QDialog):
         self._person_combo.blockSignals(False)
         has_persons = bool(self._persons)
         self._person_combo.setEnabled(has_persons)
-        self._confirm_button.setEnabled(has_persons)
-        self._reject_button.setEnabled(has_persons)
+        # Owner 2026-11-23 交互审计：确认/拒绝启停统一走状态机（含无选中/
+        # 配对状态门控），不再仅按名单非空直接置位。
+        self._refresh_confirm_button_state()
 
     def _assignments_by_cluster(self) -> dict[UUID, ClusterPersonAssignment]:
         """当前有效指派（suggested/auto_confirmed/confirmed）按 cluster 索引。"""
@@ -584,10 +590,14 @@ class ClusterResultsDialog(QDialog):
             self._items_by_photo_id = {}
         if results is None:
             self._cluster_list.blockSignals(False)
+            # Owner 2026-11-23 交互审计：无代际/空簇分支也必须刷新批量通过
+            # 状态——此前提前返回保留了上一个代际的启用态。
+            self._render_batch_pass_state()
             return
         if not results.clusters:
             self._cluster_list.blockSignals(False)
             self._empty_label.setText(text.CLUSTER_RESULTS_EMPTY_CLUSTERS)
+            self._render_batch_pass_state()
             return
         self._empty_label.clear()
         run = results.cluster_run
@@ -802,29 +812,64 @@ class ClusterResultsDialog(QDialog):
     # ── 生成建议 ─────────────────────────────────────────────────────────
 
     def _update_generate_button_state(self) -> None:
-        """P5：生成建议按钮仅在存在可操作代际时启用（守卫 getattr 兼容只读模式）。"""
+        """生成建议按钮：存在可操作代际**且名单非空**时才启用.
+
+        Owner 2026-11-23 交互审计：此前仅看代际——空名单（含批次口径下无
+        成员）时按钮仍可点，点击后才被拦截；现前置禁用（名单口径与建议
+        服务一致：source_batch_id 非空时按该批次成员计）。
+        """
         button = getattr(self, "_generate_button", None)
         if button is None:
             return
-        button.setEnabled(self._generation_combo.currentData() is not None)
+        button.setEnabled(
+            self._generation_combo.currentData() is not None
+            and bool(self._effective_roster())
+        )
+
+    def _effective_roster(self) -> list:
+        """名单口径（与建议服务一致）：批次非空时只计该批次成员。"""
+        batch_id = getattr(self, "_source_batch_id", None)
+        if batch_id is None:
+            return list(self._persons)
+        return [
+            person for person in self._persons
+            if person.source_batch_id == batch_id
+        ]
 
     def _on_generate_clicked(self) -> None:
-        """生成建议（§4.2：采用当前名单顺序；不自动改写既有决策）。"""
+        """生成建议（§4.2：采用当前名单顺序；不自动改写既有决策）.
+
+        Owner 2026-11-23 交互审计：写入须过协调器准入——其他任务（扫描/
+        聚类/归档）在执行时拒绝生成，避免与在飞任务的写入交错（与批量
+        终审同一 reserve 语义）。
+        """
         cluster_run_id = self._generation_combo.currentData()
         if cluster_run_id is None:
             # P5：按钮已禁用，此分支仅为防御；仍给可见反馈而非静默。
             self._feedback_label.setText(text.CLUSTER_PAIRING_NO_GENERATION)
             return
-        if not self._persons:
-            # P5：空名单时给出明确反馈，不再静默产出零建议。
+        if not self._effective_roster():
+            # P5：空名单（含批次口径无成员）时给出明确反馈，不再静默产出零建议。
             self._feedback_label.setText(text.CLUSTER_PAIRING_NO_PERSONS)
             return
-        summary = self._suggest_service.execute(
-            StartSuggestPairingsCommand(
-                cluster_run_id,
-                source_batch_id=getattr(self, "_source_batch_id", None),
-            ),
-        )
+        reservation = None
+        if self._task_coordinator is not None:
+            reservation = self._task_coordinator.reserve(
+                text.PAIRING_WORKBENCH_GENERATE_BUTTON,
+            )
+            if reservation is None:
+                self._feedback_label.setText(text.CLUSTER_PAIRING_BATCH_BUSY)
+                return
+        try:
+            summary = self._suggest_service.execute(
+                StartSuggestPairingsCommand(
+                    cluster_run_id,
+                    source_batch_id=getattr(self, "_source_batch_id", None),
+                ),
+            )
+        finally:
+            if self._task_coordinator is not None and reservation is not None:
+                self._task_coordinator.release(reservation)
         feedback = text.PAIRING_WORKBENCH_SUGGESTED_DONE.format(
             suggestions=summary.suggestions,
             sample_matched=summary.sample_matched,
@@ -907,7 +952,16 @@ class ClusterResultsDialog(QDialog):
         多选时确认键会把整选区标到最后一个目标人员名下（历史批量语义与
         「批量通过」重叠）——禁用并提示；单选恢复按配对状态的状态机
         （已确认＝「已确认」禁用；其余按人员名单可用性）。
+
+        Owner 2026-11-23 交互审计：无选中簇时同样禁用（此前只在点击后拦截）；
+        拒绝键随本状态机联动门控（按选中簇与目标人员配对状态）。
         """
+        self._refresh_reject_button_state()
+        if not self._cluster_list.selectedItems():
+            self._confirm_button.setText(text.CLUSTER_PAIRING_CONFIRM_BUTTON)
+            self._confirm_button.setToolTip(text.CLUSTER_PAIRING_NO_SELECTION)
+            self._confirm_button.setEnabled(False)
+            return
         if len(self._cluster_list.selectedItems()) > 1:
             self._confirm_button.setText(text.CLUSTER_PAIRING_CONFIRM_BUTTON)
             self._confirm_button.setToolTip(text.CLUSTER_PAIRING_MULTI_SELECT_HINT)
@@ -920,6 +974,28 @@ class ClusterResultsDialog(QDialog):
         else:
             self._confirm_button.setText(text.CLUSTER_PAIRING_CONFIRM_BUTTON)
             self._confirm_button.setEnabled(bool(self._persons))
+
+    def _refresh_reject_button_state(self) -> None:
+        """拒绝键启停：仅当选区存在可拒绝的「簇×目标人员」配对时启用.
+
+        Owner 2026-11-23 交互审计：此前仅按名单非空启用——无选中、已确认
+        配对、目标人员与簇无配对时按钮仍可点（点击后空转）。现按处理器的
+        实际拒绝规则前置门控：目标人员与簇存在 suggested/auto_confirmed
+        配对（confirmed 不可拒、无配对不可拒）。
+        """
+        target = self._target_person_id()
+        assignments = self._assignments_by_cluster()
+        enabled = False
+        for cluster_id in self._selected_cluster_ids():
+            assignment = assignments.get(cluster_id)
+            if assignment is None or target is None:
+                continue
+            if assignment.person_id != target:
+                continue
+            if assignment.status in ("suggested", "auto_confirmed"):
+                enabled = True
+                break
+        self._reject_button.setEnabled(enabled and bool(self._persons))
 
     def _on_confirm_clicked(self) -> None:
         """批量确认（逐项提交；允许部分成功；操作前显示计划）。"""
@@ -1050,6 +1126,9 @@ class ClusterResultsDialog(QDialog):
 
     def _render_batch_pass_state(self) -> None:
         """批量通过随簇多选启用/禁用（0 选区或全为已确认组＝禁用，防呆）。"""
+        if not self._pairing_active:
+            # 只读/校准模式无批量通过键——空簇分支的状态刷新不得触碰它。
+            return
         selected = self._selected_cluster_ids()
         if not selected:
             self._batch_pass_button.setEnabled(False)

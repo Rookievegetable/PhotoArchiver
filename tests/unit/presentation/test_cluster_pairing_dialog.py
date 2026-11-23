@@ -347,15 +347,28 @@ def test_generate_button_disabled_without_generation(qtbot):
 
 
 def test_generate_button_enabled_with_generation(qtbot):
-    """P5：存在代际时按钮恢复可用。"""
+    """P5：存在代际且名单非空时按钮恢复可用。"""
     harness = _Harness()
     photo_a = harness.add_photo("photos/a.jpg")
     o1 = harness.add_observation(photo_a, 0, 0.0)
     harness.add_generation([("k|a|000000", [o1])])
+    harness.add_person("张三")
     dialog = harness.build_dialog(qtbot)
 
     assert dialog._generation_combo.count() == 1
     assert dialog._generate_button.isEnabled() is True
+
+
+def test_generate_button_disabled_with_empty_roster(qtbot):
+    """Owner 2026-11-23 交互审计：空名单前置禁用（此前仅点击后拦截）。"""
+    harness = _Harness()
+    photo_a = harness.add_photo("photos/a.jpg")
+    o1 = harness.add_observation(photo_a, 0, 0.0)
+    harness.add_generation([("k|a|000000", [o1])])
+    dialog = harness.build_dialog(qtbot)  # 未 add_person：名单为空
+
+    assert dialog._generation_combo.count() == 1
+    assert dialog._generate_button.isEnabled() is False
 
 
 def test_generate_with_empty_roster_shows_feedback(qtbot, monkeypatch):
@@ -1752,3 +1765,127 @@ def _assert_rendered_tints(qtbot, results, _suggest, workbench, _ignore,
         assert any(abs(found[i] - backdrop[i]) >= 5 for i in range(3)), (
             f"row {row} ({token_name}): sampled {found} ≈ backdrop {backdrop}"
         )
+
+
+# ---- Owner 2026-11-23 交互审计：按钮门控 ----
+
+def test_confirm_disabled_with_no_selection(qtbot):
+    harness = _Harness()
+    photo_a = harness.add_photo("photos/a.jpg")
+    o1 = harness.add_observation(photo_a, 0, 0.0)
+    harness.add_generation([("k|a|000000", [o1])])
+    harness.add_person("张三")
+    dialog = harness.build_dialog(qtbot)
+
+    dialog._cluster_list.clearSelection()
+    dialog._refresh_confirm_button_state()
+    assert dialog._confirm_button.isEnabled() is False
+
+    dialog._cluster_list.setCurrentRow(0)
+    assert dialog._confirm_button.isEnabled() is True
+
+
+def test_reject_gated_by_pair_status(qtbot):
+    """拒绝键按「簇×目标人员」配对状态门控：无配对禁用、建议配对启用。"""
+    from photo_archiver.domain.entities.cluster_assignment import ClusterPersonAssignment
+
+    harness = _Harness()
+    photo_a = harness.add_photo("photos/a.jpg")
+    o1 = harness.add_observation(photo_a, 0, 0.0)
+    _cluster_run, clusters = harness.add_generation([("k|a|000000", [o1])])
+    alice = harness.add_person("甲")
+    harness.add_person("乙")
+    harness.assignments.add_assignments([
+        ClusterPersonAssignment(cluster_id=clusters[0].id, person_id=alice.id),
+    ])
+    dialog = harness.build_dialog(qtbot)
+
+    item = dialog._cluster_list.item(0)
+    item.setSelected(True)
+    dialog._cluster_list.setCurrentItem(item)
+    alice_index = next(
+        i for i in range(dialog._person_combo.count())
+        if dialog._person_combo.itemData(i) == alice.id
+    )
+    dialog._person_combo.setCurrentIndex(alice_index)  # 甲（有建议配对）
+    dialog._refresh_confirm_button_state()
+    assert dialog._reject_button.isEnabled() is True
+
+    other_index = next(
+        i for i in range(dialog._person_combo.count())
+        if dialog._person_combo.itemData(i) != alice.id
+    )
+    dialog._person_combo.setCurrentIndex(other_index)  # 乙（无配对）→ 禁用
+    assert dialog._reject_button.isEnabled() is False
+
+
+def test_reject_disabled_for_confirmed_pair(qtbot):
+    """已确认配对不可拒（与处理器跳过规则一致）。"""
+    from photo_archiver.domain.entities.cluster_assignment import (
+        ASSIGNMENT_SOURCE_MANUAL,
+        ClusterPersonAssignment,
+    )
+
+    harness = _Harness()
+    photo_a = harness.add_photo("photos/a.jpg")
+    o1 = harness.add_observation(photo_a, 0, 0.0)
+    _cluster_run, clusters = harness.add_generation([("k|a|000000", [o1])])
+    alice = harness.add_person("甲")
+    harness.assignments.add_assignments([
+        ClusterPersonAssignment(
+            cluster_id=clusters[0].id, person_id=alice.id,
+            status="confirmed", source=ASSIGNMENT_SOURCE_MANUAL,
+        ),
+    ])
+    dialog = harness.build_dialog(qtbot)
+
+    item = dialog._cluster_list.item(0)
+    item.setSelected(True)
+    dialog._cluster_list.setCurrentItem(item)
+    dialog._refresh_confirm_button_state()
+    assert dialog._reject_button.isEnabled() is False
+
+
+def test_batch_pass_disabled_after_switching_to_empty_generation(qtbot):
+    """切到空代际后批量通过必须禁用（空簇分支也刷新状态）。"""
+    from photo_archiver.domain.entities.cluster_assignment import ClusterPersonAssignment
+
+    harness = _Harness()
+    photo_a = harness.add_photo("photos/a.jpg")
+    o1 = harness.add_observation(photo_a, 0, 0.0)
+    _cluster_run, clusters = harness.add_generation([("k|a|000000", [o1])])
+    alice = harness.add_person("甲")
+    harness.assignments.add_assignments([
+        ClusterPersonAssignment(cluster_id=clusters[0].id, person_id=alice.id),
+    ])
+    dialog = harness.build_dialog(qtbot)
+    item = dialog._cluster_list.item(0)
+    item.setSelected(True)
+    dialog._cluster_list.setCurrentItem(item)
+    assert dialog._batch_pass_button.isEnabled() is True
+
+    harness.add_generation([])  # 空代际
+    dialog.refresh()  # 重填代际下拉（新代际入列）
+    dialog._generation_combo.setCurrentIndex(0)  # 最新=空代际
+
+    assert dialog._batch_pass_button.isEnabled() is False
+
+
+def test_generate_refused_when_coordinator_busy(qtbot):
+    """生成建议过协调器准入：其他任务在执行时拒绝并给可见反馈。"""
+    from photo_archiver.presentation import ui_text as text
+    from photo_archiver.presentation.task_coordinator import TaskCoordinator
+
+    harness = _Harness()
+    photo_a = harness.add_photo("photos/a.jpg")
+    o1 = harness.add_observation(photo_a, 0, 0.0)
+    harness.add_generation([("k|a|000000", [o1])])
+    harness.add_person("张三")
+    dialog = harness.build_dialog(qtbot)
+    coordinator = TaskCoordinator()
+    coordinator.reserve("other-task")  # 忙
+    dialog._task_coordinator = coordinator
+
+    dialog._on_generate_clicked()
+
+    assert dialog._feedback_label.text() == text.CLUSTER_PAIRING_BATCH_BUSY
