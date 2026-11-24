@@ -69,3 +69,13 @@ Owner 2026-11-22 提出两项修改目标并经三问裁定（AskUserQuestion �
   - `35f456d` 人员补全：_person_display_names 重名附工号/部门/短 id 后缀区分，映射不再被 setdefault 覆盖成一条。
 - **门禁**：串行全量 **2252 passed / 8 skipped / 1 xfailed / 1 既有像素失败**（基线问题，与本轮无关）；ruff 绿；mypy 绿（305 文件）。版本同步 2.9.18 → 2.9.19（`docs:` 提交随本小节）。
 - **过程记录**：多选恢复初版被 `setCurrentCell` 清成单选（探针实证后改 `setCurrentIndex(..., NoUpdate)`）；新门控用例踩中 harness `add_generation` 返回 `(run, clusters)` 元组需解包、roster 按 id 字符串排序非插入序、代际下拉需先 `dialog.refresh()` 再切换——均已修用例后全绿。
+
+## 8. 匹配阈值改为「匹配强度」三档（2026-11-24，`db06f2f`）
+
+- **背景**：Owner 认为设置中的数值「匹配阈值 0.40」过于专业，要求改为类似「模型思考强度」的档位调节。先出实施方案经 Owner 批准后实施。
+- **档位语义与映射**：严格（0.55，减少误配，可能漏配）/ 标准（0.40，推荐，当前默认）/ 宽松（0.30，提高召回，可能误配）。`MATCH_LEVELS` + `level_from_threshold`（按绝对距离取最近档）承载映射。
+- **偏好模型**：新增 `match_level`（默认 standard）；`match_threshold` 退役为仅遗留读取字段——`SettingsService.load()` 在旧库无 `match_level` 键时按最近档位一次性迁移（**两条路径均生效**：`system_settings=None` 的早退路径也覆盖，杜绝双源）。
+- **设置对话框**：`QDoubleSpinBox` → `QComboBox` 三档（文案含后果说明与 tooltip），标签键 `SETTINGS_MATCH_LEVEL_LABEL=匹配强度`，保存提示同步。
+- **装配链路**：启动快照有效阈值改由 `MATCH_LEVELS[match_level]` 产生（未注入路径保持 AppSettings 回退），同时喂给 `CosinePersonMatcher` 与 `SuggestPairingsService`（新增 `sample_match_threshold` 可选参数，缺省常量保持全部既有调用/测试兼容）。
+- **测试**：对话框档位往返/无数值控件/提示文案、偏好校验（非法档位拒绝）、遗留数值映射（0.55→strict/0.30→lenient/0.40→standard）、建议服务阈值注入功能验证（0.45 相似度在 0.40 命中、0.55 不命中）、bootstrap 装配预期按档位映射更新（0.65→strict→0.55）。
+- **门禁**：定向 43 全绿；串行全量 **2259 passed / 8 skipped / 1 xfailed / 1 既有像素失败**（基线问题，与本改动无关）；ruff 绿；mypy 绿（305 文件）。版本同步 2.9.19 → 2.9.20（`docs:` 提交随本小节）。

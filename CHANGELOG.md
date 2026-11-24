@@ -57,6 +57,14 @@ Commit-level history lives in git — this file is the user-facing digest.
 
 ### Changed
 
+- **匹配阈值改为「匹配强度」三档调节（Owner 2026-11-24 裁决，v2.9.20）**：
+  设置对话框中的数值阈值控件（0.40）过于专业——替换为用户友好的三档
+  下拉：严格（0.55，减少误配，可能漏配）/ 标准（0.40，推荐，当前默认）/
+  宽松（0.30，提高召回，可能误配）。有效阈值由档位映射产生，重启后生效，
+  同时覆盖样本匹配与 1:N 识别两条链路；旧库存的自定义数值按最近档位一次性
+  迁移（杜绝双源）。`SuggestPairingsService` 新增 `sample_match_threshold`
+  可选注入参数（缺省常量保持既有行为）。
+
 - **数据处理中心展示形式二轮（Owner 2026-11-04）：树形改为两级浏览**——进入
   页面只展示分组（文件夹卡片墙，不含照片）；点击分组进入组内**照片缩略图
   墙**（复用照片库 PhotoWall 管线：PhotoListModel + PhotoThumbnailDelegate
