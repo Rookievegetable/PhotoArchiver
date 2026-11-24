@@ -15,6 +15,25 @@ DEFAULT_MATCH_THRESHOLD = 0.40
 MIN_MATCH_THRESHOLD = 0.0
 MAX_MATCH_THRESHOLD = 1.0
 
+# Owner 2026-11-24 裁决：数值阈值改为「匹配强度」三档——严格（减少误配）/
+# 标准（现状默认）/宽松（提高召回）。match_threshold 退役为仅遗留读取字段，
+# 有效阈值由 match_level 经 MATCH_LEVELS 映射产生（重启生效，与现状一致）。
+DEFAULT_MATCH_LEVEL = "standard"
+VALID_MATCH_LEVELS = ("strict", "standard", "lenient")
+MATCH_LEVELS: dict[str, float] = {
+    "strict": 0.55,
+    "standard": 0.40,
+    "lenient": 0.30,
+}
+
+
+def level_from_threshold(value: float) -> str:
+    """把遗留数值阈值映射为最近的匹配强度档位（一次性迁移用）。"""
+    return min(
+        MATCH_LEVELS,
+        key=lambda level: abs(MATCH_LEVELS[level] - value),
+    )
+
 DEFAULT_MAX_WORKERS = 4
 MIN_MAX_WORKERS = 1
 MAX_MAX_WORKERS = 32
@@ -42,6 +61,7 @@ class UserPreferences:
     # 的 ARCHIVE_ROOT（.env/锚定默认），显式配置优先。
     archive_root: Path | None = None
     match_threshold: float = DEFAULT_MATCH_THRESHOLD
+    match_level: str = DEFAULT_MATCH_LEVEL
     max_workers: int = DEFAULT_MAX_WORKERS
 
 
@@ -86,6 +106,10 @@ def validate_preferences(preferences: UserPreferences) -> None:
         violations.append(
             f"match_threshold {preferences.match_threshold} outside "
             f"[{MIN_MATCH_THRESHOLD}, {MAX_MATCH_THRESHOLD}]"
+        )
+    if preferences.match_level not in VALID_MATCH_LEVELS:
+        violations.append(
+            f"match_level {preferences.match_level!r} not in {VALID_MATCH_LEVELS}"
         )
     if not MIN_MAX_WORKERS <= preferences.max_workers <= MAX_MAX_WORKERS:
         violations.append(

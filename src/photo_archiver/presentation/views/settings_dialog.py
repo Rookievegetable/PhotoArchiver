@@ -13,7 +13,8 @@ Field layout:
     Language       QComboBox (system / zh / en) — i18n placeholder
     Default import QFileDialog picker (folder)
     Default export QFileDialog picker (folder)
-    Match threshold QDoubleSpinBox (0.0 - 1.0)
+    Match level    QComboBox (strict / standard / lenient — Owner 2026-11-24
+                   数值阈值改为「匹配强度」三档，有效阈值由档位映射产生)
     Max workers     QSpinBox (1 - 32)
 
 The dialog is owned by the caller (passes ``parent``); on ``exec()`` it
@@ -28,7 +29,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -44,9 +44,7 @@ from PySide6.QtWidgets import (
 
 from photo_archiver.application.dtos.settings import (
     InvalidPreferencesError,
-    MAX_MATCH_THRESHOLD,
     MAX_MAX_WORKERS,
-    MIN_MATCH_THRESHOLD,
     MIN_MAX_WORKERS,
     UserPreferences,
     VALID_LANGUAGES,
@@ -69,6 +67,11 @@ from photo_archiver.presentation.ui_text import (
     SETTINGS_INVALID_TITLE,
     SETTINGS_LANGUAGE_CHOICES,
     SETTINGS_LANGUAGE_LABEL,
+    SETTINGS_MATCH_LEVEL_LABEL,
+    SETTINGS_MATCH_LEVEL_LENIENT,
+    SETTINGS_MATCH_LEVEL_STANDARD,
+    SETTINGS_MATCH_LEVEL_STRICT,
+    SETTINGS_MATCH_LEVEL_TOOLTIP,
     SETTINGS_MAX_WORKERS_LABEL,
     SETTINGS_PATHS_GROUP,
     SETTINGS_RECOGNITION_GROUP,
@@ -79,16 +82,9 @@ from photo_archiver.presentation.ui_text import (
     SETTINGS_THEME_LABEL,
     SETTINGS_THEME_RESTART_MESSAGE,
     SETTINGS_THEME_RESTART_TITLE,
-    SETTINGS_THRESHOLD_LABEL,
     SETTINGS_USE_SYSTEM_DEFAULT,
     SETTINGS_LANGUAGE_HINT,
 )
-
-# Threshold spin box decimal precision — match_threshold is a similarity ratio
-# in [0.0, 1.0] so two decimal places is the smallest meaningful increment.
-_THRESHOLD_DECIMALS = 2
-# Single-step granularity for the threshold spinner (review m-10: named constant).
-_THRESHOLD_SINGLE_STEP = 0.05
 
 
 class SettingsDialog(QDialog):
@@ -163,10 +159,16 @@ class SettingsDialog(QDialog):
         self._archive_browse = QPushButton(SETTINGS_BROWSE_BUTTON, self)
         self._archive_browse.clicked.connect(self._on_archive_browse)
 
-        self._threshold_spin = QDoubleSpinBox(self)
-        self._threshold_spin.setRange(MIN_MATCH_THRESHOLD, MAX_MATCH_THRESHOLD)
-        self._threshold_spin.setDecimals(_THRESHOLD_DECIMALS)
-        self._threshold_spin.setSingleStep(_THRESHOLD_SINGLE_STEP)
+        # Owner 2026-11-24：数值阈值控件过于专业——改为「匹配强度」三档下拉
+        # （严格/标准/宽松，文案含后果说明；有效阈值由档位映射产生，重启生效）。
+        self._match_level_combo = QComboBox(self)
+        for level, label in (
+            ("strict", SETTINGS_MATCH_LEVEL_STRICT),
+            ("standard", SETTINGS_MATCH_LEVEL_STANDARD),
+            ("lenient", SETTINGS_MATCH_LEVEL_LENIENT),
+        ):
+            self._match_level_combo.addItem(label, level)
+        self._match_level_combo.setToolTip(SETTINGS_MATCH_LEVEL_TOOLTIP)
 
         self._workers_spin = QSpinBox(self)
         self._workers_spin.setRange(MIN_MAX_WORKERS, MAX_MAX_WORKERS)
@@ -185,7 +187,7 @@ class SettingsDialog(QDialog):
 
         self._recognition_group = QGroupBox(SETTINGS_RECOGNITION_GROUP, self)
         recognition_form = QFormLayout(self._recognition_group)
-        recognition_form.addRow(SETTINGS_THRESHOLD_LABEL, self._threshold_spin)
+        recognition_form.addRow(SETTINGS_MATCH_LEVEL_LABEL, self._match_level_combo)
         recognition_form.addRow(SETTINGS_MAX_WORKERS_LABEL, self._workers_spin)
 
         buttons = QDialogButtonBox(
@@ -253,7 +255,9 @@ class SettingsDialog(QDialog):
         self._archive_root_edit.setText(
             str(preferences.archive_root) if preferences.archive_root is not None else ""
         )
-        self._threshold_spin.setValue(preferences.match_threshold)
+        # 档位恢复用值扫描（QVariant 对字符串枚举比较可靠；未知档位回落标准）。
+        level_index = self._match_level_combo.findData(preferences.match_level)
+        self._match_level_combo.setCurrentIndex(level_index if level_index >= 0 else 1)
         self._workers_spin.setValue(preferences.max_workers)
 
     def _on_import_browse(self) -> None:
@@ -288,7 +292,7 @@ class SettingsDialog(QDialog):
             default_import_path=Path(import_text) if import_text else None,
             default_export_path=Path(export_text) if export_text else None,
             archive_root=Path(self._archive_root_edit.text().strip()) if self._archive_root_edit.text().strip() else None,
-            match_threshold=self._threshold_spin.value(),
+            match_level=self._match_level_combo.currentData(),
             max_workers=self._workers_spin.value(),
         )
 

@@ -56,6 +56,7 @@ def test_load_returns_persisted_values_when_store_has_overrides() -> None:
         default_import_path=Path("/imports"),
         default_export_path=Path("/exports"),
         match_threshold=0.55,
+        match_level="strict",  # 与 0.55 对应的显式档位（Owner 2026-11-24 档位化）
         max_workers=8,
     )
     service = SettingsService(_RecordingStore(persisted), _StubSystemSettings(0.42, 16))
@@ -273,3 +274,39 @@ def test_default_heuristic_store_keeps_legacy_semantics() -> None:
     loaded = service.load()
     assert loaded.match_threshold == 0.70
     assert loaded.max_workers == 8
+
+
+# ---- Owner 2026-11-24：匹配强度档位化 ----
+
+def test_load_maps_legacy_threshold_to_nearest_level() -> None:
+    """遗留迁移：旧库只存数值阈值时按最近档位映射（杜绝双源）。"""
+    for value, expected in ((0.55, "strict"), (0.30, "lenient"), (0.40, "standard")):
+        persisted = UserPreferences(match_threshold=value)
+        service = SettingsService(_RecordingStore(persisted), _StubSystemSettings(0.42, 16))
+        loaded = service.load()
+        assert loaded.match_level == expected, (value, expected)
+
+
+def test_load_honors_explicit_match_level() -> None:
+    """显式档位优先于遗留数值映射。"""
+    persisted = UserPreferences(match_threshold=0.40, match_level="strict")
+    service = SettingsService(_RecordingStore(persisted), _StubSystemSettings(0.42, 16))
+    loaded = service.load()
+    assert loaded.match_level == "strict"
+
+
+def test_validate_rejects_unknown_match_level() -> None:
+    """非法档位被拒绝。"""
+    from photo_archiver.application.dtos.settings import (
+        InvalidPreferencesError,
+        validate_preferences,
+    )
+    with pytest.raises(InvalidPreferencesError, match="match_level"):
+        validate_preferences(UserPreferences(match_level="bogus"))
+
+
+def test_validate_accepts_all_levels() -> None:
+    """三个合法档位均通过校验。"""
+    from photo_archiver.application.dtos.settings import validate_preferences
+    for level in ("strict", "standard", "lenient"):
+        validate_preferences(UserPreferences(match_level=level))

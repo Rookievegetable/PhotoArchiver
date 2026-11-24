@@ -411,3 +411,77 @@ def test_source_batch_scopes_person_side():
     suggested_person_ids = {row.person_id for row in rows}
     assert suggested_person_ids == {a1.id, a2.id}
     assert b1.id not in suggested_person_ids
+
+
+def test_sample_match_threshold_injection_controls_match_rate() -> None:
+    """Owner 2026-11-24：sample_match_threshold 注入生效——0.45 相似度的配对
+    在标准档（0.40）命中、严格档（0.55）不命中。"""
+    import math
+    from uuid import uuid4
+
+    from photo_archiver.domain import (
+        FaceBox,
+        FaceCluster,
+        FaceClusterMember,
+        FaceClusterRun,
+        FaceEmbedding,
+        FaceObservation,
+        Person,
+        RecognitionRun,
+    )
+    from photo_archiver.domain.entities.cluster_assignment import PersonFaceSample
+    from photo_archiver.infrastructure import (
+        InMemoryPersonRepository,
+        InMemoryRecognitionRunRepository,
+    )
+
+    runs = InMemoryRecognitionRunRepository()
+    run = RecognitionRun(parameters={})
+    runs.add_run(run)
+    observations = InMemoryFaceObservationRepository()
+    clusters = InMemoryFaceClusterRepository()
+    cluster_run = FaceClusterRun(recognition_run_id=run.id, algorithm_version="v1")
+    clusters.add_cluster_run(cluster_run)
+    observation = FaceObservation(
+        run_id=run.id, photo_id=uuid4(), face_index=0, photo_face_count=1,
+        det_score=0.9, box=FaceBox(0, 0, 10, 10),
+        embedding=FaceEmbedding((1.0, 0.0)),
+        scope_verdict="in_selected_scope",
+    )
+    observations.add_many([observation])
+    cluster = FaceCluster(
+        cluster_run_id=cluster_run.id, run_id=run.id, ordinal=0,
+        member_count=1, sort_key="k|a|000000",
+    )
+    clusters.add_clusters([cluster])
+    clusters.add_members([
+        FaceClusterMember(cluster_id=cluster.id, observation_id=observation.id),
+    ])
+    cluster_run.start()
+    cluster_run.complete(1, 1, 0)
+    people = InMemoryPersonRepository()
+    person = Person(name="张三")
+    people.add(person)
+    samples = InMemoryPersonFaceSampleRepository()
+    samples.add_samples([
+        PersonFaceSample(
+            person_id=person.id, observation_id=observation.id,
+            embedding=FaceEmbedding((0.45, math.sqrt(1 - 0.45 ** 2))),
+        ),
+    ])
+    assignments = InMemoryClusterPersonAssignmentRepository(
+        cluster_scope=clusters.list_clusters,
+    )
+
+    def build(threshold):
+        return SuggestPairingsService(
+            clusters, observations, people, assignments, samples,
+            NumpyCosineSimilarityFactory(),
+            sample_match_threshold=threshold,
+        )
+
+    standard = build(0.40).execute(StartSuggestPairingsCommand(cluster_run.id))
+    strict = build(0.55).execute(StartSuggestPairingsCommand(cluster_run.id))
+
+    assert standard.sample_matched == 1  # 0.45 ≥ 0.40 命中
+    assert strict.sample_matched == 0    # 0.45 < 0.55 不命中

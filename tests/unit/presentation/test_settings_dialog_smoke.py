@@ -46,7 +46,7 @@ def test_settings_dialog_constructs_and_loads_fields(qtbot) -> None:
     assert dialog._language_combo.currentData() == "zh"
     assert dialog._import_path_edit.text() == str(Path("/imports"))
     assert dialog._export_path_edit.text() == str(Path("/exports"))
-    assert dialog._threshold_spin.value() == pytest.approx(0.55)
+    assert dialog._match_level_combo.currentData() == "strict"  # 0.55 → 严格档
     assert dialog._workers_spin.value() == 8
     dialog.close()
 
@@ -64,7 +64,7 @@ def test_settings_dialog_groups_fields_by_purpose(qtbot) -> None:
     assert dialog._language_combo.parentWidget() is dialog._appearance_group
     assert dialog._import_path_edit.parentWidget().parentWidget() is dialog._paths_group
     assert dialog._archive_root_edit.parentWidget().parentWidget() is dialog._paths_group
-    assert dialog._threshold_spin.parentWidget() is dialog._recognition_group
+    assert dialog._match_level_combo.parentWidget() is dialog._recognition_group
     assert dialog._workers_spin.parentWidget() is dialog._recognition_group
 
 
@@ -184,3 +184,30 @@ def test_theme_change_save_announces_restart_without_applying_theme(qtbot, monke
         text.SETTINGS_THEME_RESTART_TITLE,
         text.SETTINGS_THEME_RESTART_MESSAGE,
     )
+
+
+def test_match_level_combo_roundtrip(qtbot) -> None:
+    """Owner 2026-11-24：匹配强度档位下拉往返——选严格档保存为 match_level='strict'。"""
+    from photo_archiver.application.services import SettingsService
+    from photo_archiver.infrastructure import InMemoryUserSettingsStore
+
+    dialog = SettingsDialog(SettingsController(SettingsService(InMemoryUserSettingsStore(), None)))
+    qtbot.addWidget(dialog)
+
+    dialog._match_level_combo.setCurrentIndex(0)  # 严格
+    preferences = dialog._collect_preferences()
+    assert preferences.match_level == "strict"
+    assert preferences.match_threshold == 0.40  # 数值字段退役为默认遗留值（有效值由档位映射）
+
+
+def test_no_numeric_threshold_control(qtbot) -> None:
+    """数值阈值控件已移除——不再出现 QDoubleSpinBox，提示文案含「匹配强度」。"""
+    from PySide6.QtWidgets import QDoubleSpinBox, QLabel
+    from photo_archiver.presentation import ui_text as text
+
+    dialog = SettingsDialog(SettingsController(SettingsService(InMemoryUserSettingsStore(), None)))
+    qtbot.addWidget(dialog)
+
+    assert dialog.findChildren(QDoubleSpinBox) == []
+    hint_labels = [label.text() for label in dialog.findChildren(QLabel)]
+    assert any(text.SETTINGS_MATCH_LEVEL_LABEL in label for label in hint_labels)

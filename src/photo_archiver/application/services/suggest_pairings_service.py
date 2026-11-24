@@ -34,6 +34,7 @@ from photo_archiver.domain.entities.cluster_assignment import (
     ASSIGNMENT_SOURCE_SAMPLE_MATCH,
     ASSIGNMENT_STATUS_SUGGESTED,
 )
+from photo_archiver.domain.services.pairing import SAMPLE_MATCH_THRESHOLD_DEFAULT
 from photo_archiver.domain.services.positional_auto_confirm import (
     evaluate_positional_auto_confirm,
 )
@@ -74,6 +75,7 @@ class SuggestPairingsService:
         transaction_runner=None,
         photo_ignore_repository=None,
         recognition_run_repository: RecognitionRunRepository | None = None,
+        sample_match_threshold: float = SAMPLE_MATCH_THRESHOLD_DEFAULT,
     ) -> None:
         self._cluster_repository = cluster_repository
         self._observation_repository = observation_repository
@@ -81,6 +83,9 @@ class SuggestPairingsService:
         self._assignment_repository = assignment_repository
         self._sample_repository = sample_repository
         self._similarity_factory = similarity_factory
+        # Owner 2026-11-24：样本匹配阈值随「匹配强度」档位生效（启动快照注入；
+        # 缺省常量保持全部既有调用/测试兼容）。
+        self._sample_match_threshold = sample_match_threshold
         # S1-F 同型：注入 run_immediate 时读集合→建议→准入→落库单事务；None 裸跑（测试）。
         self._transaction_runner = transaction_runner
         # 界面优化 §3.1：注入后，被忽略照片（本代际作用域）的全部观测不进入
@@ -220,6 +225,7 @@ class SuggestPairingsService:
             rejected_pairs=rejected_pairs,
             clusters_with_active=clusters_with_active,
             persons_confirmed=persons_confirmed,
+            sample_match_threshold=self._sample_match_threshold,
         )
         sample_matched = sum(
             1 for outcome in outcomes if outcome.source == ASSIGNMENT_SOURCE_SAMPLE_MATCH

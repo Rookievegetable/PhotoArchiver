@@ -52,6 +52,7 @@ from photo_archiver.application import (
     SearchPhotosService,
     SettingsService,
 )
+from photo_archiver.application.dtos.settings import MATCH_LEVELS
 from photo_archiver.application.dtos.workspace import ModelAvailability
 from photo_archiver.application.services.identity_decision_service import (
     IdentityDecisionService,
@@ -322,9 +323,11 @@ def build_application_services(
     # 启动快照：识别服务装配前固化一次——注入路径取用户偏好 load()，
     # 未注入路径保持 AppSettings 回退（CLI/CI/测试现状不变）。快照固化为
     # 普通数值：识别服务不持有偏好服务引用，运行中保存偏好绝不热更新在飞服务。
+    # Owner 2026-11-24：有效阈值改由「匹配强度」档位经 MATCH_LEVELS 映射产生
+    # （match_threshold 退役为仅遗留读取字段）。
     if injected_settings_service:
         preferences_snapshot = settings_service.load()
-        effective_match_threshold = preferences_snapshot.match_threshold
+        effective_match_threshold = MATCH_LEVELS[preferences_snapshot.match_level]
         effective_max_workers = preferences_snapshot.max_workers
     else:
         effective_match_threshold = settings.match_threshold
@@ -496,6 +499,8 @@ def build_application_services(
             transaction_runner=connection_provider.run_immediate,
             photo_ignore_repository=repositories.photo_ignore_states,
             recognition_run_repository=repositories.recognition_runs,
+            # Owner 2026-11-24：样本匹配阈值随「匹配强度」档位生效（启动快照）。
+            sample_match_threshold=effective_match_threshold,
         ),
         pairing_workbench=pairing_workbench,
         photo_ignore=photo_ignore_service,

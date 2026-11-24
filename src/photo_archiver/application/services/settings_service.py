@@ -11,7 +11,13 @@ live behind the ``UserSettingsStore`` port in the infrastructure layer.
 
 from loguru import logger
 
-from photo_archiver.application.dtos.settings import UserPreferences, validate_preferences
+from dataclasses import replace
+
+from photo_archiver.application.dtos.settings import (
+    UserPreferences,
+    level_from_threshold,
+    validate_preferences,
+)
 from photo_archiver.application.ports.system_settings import SystemSettings
 from photo_archiver.application.ports.user_settings_store import UserSettingsStore
 from photo_archiver.application.use_cases.settings import SettingsUseCase
@@ -72,6 +78,13 @@ class SettingsService(SettingsUseCase):
         paths have no system-level equivalent and always come from the store.
         """
         persisted = self._user_settings_store.load()
+        if not self._user_settings_store.is_explicitly_set("match_level"):
+            # Owner 2026-11-24：遗留迁移在**两条路径**都生效——旧库只存数值
+            # 阈值时先按最近档位映射（含 system_settings=None 的早退路径）。
+            persisted = replace(
+                persisted,
+                match_level=level_from_threshold(persisted.match_threshold),
+            )
         if self._system_settings is None:
             return persisted
         effective_threshold = (
@@ -84,6 +97,12 @@ class SettingsService(SettingsUseCase):
             if self._user_settings_store.is_explicitly_set("max_workers")
             else self._system_settings.max_workers
         )
+        if self._user_settings_store.is_explicitly_set("match_level"):
+            effective_level = persisted.match_level
+        else:
+            # Owner 2026-11-24：遗留迁移——旧库只存数值阈值时按最近档位映射
+            # （含未显式设置、回退系统默认阈值的场景），杜绝双源。
+            effective_level = level_from_threshold(effective_threshold)
         return UserPreferences(
             theme=persisted.theme,
             language=persisted.language,
@@ -91,6 +110,7 @@ class SettingsService(SettingsUseCase):
             default_export_path=persisted.default_export_path,
             archive_root=persisted.archive_root,
             match_threshold=effective_threshold,
+            match_level=effective_level,
             max_workers=effective_workers,
         )
 

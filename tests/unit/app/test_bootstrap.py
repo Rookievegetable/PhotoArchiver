@@ -120,7 +120,9 @@ def test_bootstrap_injected_settings_service_drives_recognition_and_executor(
         # ... and the rebind-to-QSettings step was skipped (store untouched).
         assert context.services.settings._user_settings_store is injected_store
         # Startup snapshot drives the recognition services (never AppSettings).
-        assert context.services.match_persons._matcher._threshold == 0.65
+        # Owner 2026-11-24：有效阈值由「匹配强度」档位映射产生——0.65 按最近
+        # 档位（strict=0.55）生效（注入优先级的语义不变）。
+        assert context.services.match_persons._matcher._threshold == 0.55
         assert context.services.match_persons._max_workers == 3
         assert context.services.run_recognition is not None
         assert context.services.run_recognition._max_workers == 3
