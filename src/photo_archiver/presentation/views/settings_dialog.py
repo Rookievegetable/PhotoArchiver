@@ -23,9 +23,12 @@ on cancel / validation failure that the user chose to abandon.
 """
 
 from pathlib import Path
+import sys
 
+from PySide6.QtCore import QProcess
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -75,13 +78,15 @@ from photo_archiver.presentation.ui_text import (
     SETTINGS_MAX_WORKERS_LABEL,
     SETTINGS_PATHS_GROUP,
     SETTINGS_RECOGNITION_GROUP,
+    SETTINGS_RESTART_LATER,
+    SETTINGS_RESTART_MESSAGE,
+    SETTINGS_RESTART_NOW,
+    SETTINGS_RESTART_TITLE,
     SETTINGS_SELECT_EXPORT_FOLDER,
     SETTINGS_SELECT_IMPORT_FOLDER,
     SETTINGS_SAVE_HINT,
     SETTINGS_THEME_CHOICES,
     SETTINGS_THEME_LABEL,
-    SETTINGS_THEME_RESTART_MESSAGE,
-    SETTINGS_THEME_RESTART_TITLE,
     SETTINGS_USE_SYSTEM_DEFAULT,
     SETTINGS_LANGUAGE_HINT,
 )
@@ -315,11 +320,79 @@ class SettingsDialog(QDialog):
                 self._controller.format_validation_error(exc),
             )
             return
-        if self._preferences is not None and candidate.theme != self._preferences.theme:
-            QMessageBox.information(
-                self,
-                SETTINGS_THEME_RESTART_TITLE,
-                SETTINGS_THEME_RESTART_MESSAGE,
-            )
+        changes = self._restart_required_changes(self._preferences, candidate)
+        if changes and self._prompt_restart(changes):
+            self._relaunch_application()
+            return
         self._preferences = candidate
+        self.accept()
+
+    @staticmethod
+    def _restart_required_changes(
+        old: UserPreferences | None,
+        new: UserPreferences,
+    ) -> list[str]:
+        """返回重启生效字段（主题/匹配强度/最大工作线程数）的变更标签列表.
+
+        Owner 2026-11-25：仅当这些字段相对加载快照发生真实变化时才弹重启
+        弹窗——未变更或仅路径类变更不打扰用户。
+        """
+        if old is None:
+            return []
+        labels: list[str] = []
+        if old.theme != new.theme:
+            labels.append(SETTINGS_THEME_LABEL)
+        if old.match_level != new.match_level:
+            labels.append(SETTINGS_MATCH_LEVEL_LABEL)
+        if old.max_workers != new.max_workers:
+            labels.append(SETTINGS_MAX_WORKERS_LABEL)
+        return labels
+
+    def _prompt_restart(self, changes: list[str]) -> bool:
+        """弹出「立即重启/稍后重启」选择；返回是否选择立即重启。"""
+        dialog = _RestartPromptDialog(changes, parent=self)
+        dialog.exec()
+        return dialog.restart_now
+
+    @staticmethod
+    def _relaunch_application() -> None:
+        """以同一可执行文件与参数重启应用（开发态 python main.py / 打包 exe 同构）。"""
+        QProcess.startDetached(sys.executable, sys.argv)
+        QApplication.exit(0)
+
+
+class _RestartPromptDialog(QDialog):
+    """「立即重启/稍后重启」选择弹窗（Owner 2026-11-25 重启生效设置项）.
+
+    仅呈现选择，不执行重启——``restart_now`` 记录用户选择，由调用方
+    （SettingsDialog._on_save）据此重启或接受。默认焦点在「稍后重启」
+    （非破坏性默认，防止误触立即重启丢失在飞工作）。
+    """
+
+    def __init__(self, changes: list[str], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.restart_now = False
+        self.setWindowTitle(SETTINGS_RESTART_TITLE)
+        self.setMinimumWidth(360)
+        layout = QVBoxLayout(self)
+        message = QLabel(
+            SETTINGS_RESTART_MESSAGE.format(changes="、".join(changes)), self,
+        )
+        message.setWordWrap(True)
+        layout.addWidget(message)
+        buttons = QDialogButtonBox(self)
+        now_button = buttons.addButton(
+            SETTINGS_RESTART_NOW, QDialogButtonBox.ButtonRole.YesRole,
+        )
+        later_button = buttons.addButton(
+            SETTINGS_RESTART_LATER, QDialogButtonBox.ButtonRole.NoRole,
+        )
+        later_button.setDefault(True)
+        later_button.setFocus()
+        now_button.clicked.connect(self._on_restart_now)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _on_restart_now(self) -> None:
+        self.restart_now = True
         self.accept()
