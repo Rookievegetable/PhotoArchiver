@@ -448,3 +448,48 @@ Owner 开发方案直接下发执行（不改聚类算法/匹配规则/业务规
 - 双主题探针：标题/两分区/三范围标签在位；复核按钮空态禁用；页面 976px
   宽无溢出。
 - 版本三处同步：pyproject 2.9.26 + `APP_VERSION` + 冒烟窗口标题断言。
+
+## 12. 追加轮（2026-11-30，v2.9.27）：「人员名单」页操作层级优化
+
+Owner 开发方案直接下发执行（只调界面呈现与必要文案，不改人员管理业务规
+则；不触碰 main_window 数据工具删除入口）。
+
+### 布局重组（people_admin_page.py）
+
+- 原**两行平铺**（新增/导入/编辑/上移/下移 ＋ 三个常驻 danger 实底按钮）
+  拆为三级：**常用操作栏**（新增 primary＋导入 secondary＋「名单管理」
+  QToolButton 菜单，secondary 形态非红色主按钮）；**选区操作栏**（新增
+  `_selection_bar`，仅有选中人员时显示——已选择 N 人＋编辑＋上移/下移＋
+  删除所选（N）danger）；表格与统计区不动。
+- 「名单管理」菜单（QMenu）：`删除导入批次……`｜分隔线｜`清空全部人员…`
+  —分别触发既有 `_on_delete_batch_clicked`/`_on_clear_all_clicked`（预选
+  当前筛选批次、影响预览＋知悉勾选门槛零变化）；`_delete_batch_button`/
+  `_clear_all_button` 按钮成员退役（改为 `_delete_batch_action`/
+  `_clear_all_action`）。
+- `_render_action_state` 统一驱动：选区栏显示/隐藏、数量文案（仅在选区
+  非空时改写，隐藏栏内不出现"删除所选（0）"类无效文案——探针发现的边
+  界）、按钮启停（编辑/排序恰选 1 行＋边界门控、删除 1..N、拖拽互斥）、
+  菜单按钮与两菜单项忙碌/范围门控（有批次才可删批次、有名单才可清空）。
+  忙碌覆盖全部写入口（`set_busy` 路径不变，经本方法重渲染）。
+
+### 样式（visual_style.py）
+
+- 补 `QMenu::item:disabled`（次要文字色，禁用项可辨且不依赖颜色承载语义
+  ——菜单项文字本身说明影响范围，确认弹窗承担实际危险拦截）。既有
+  QMenu surface/selected/separator 沿用，双主题零新增 Token。
+
+### 测试与门禁
+
+- people_admin 68 用例：层级布局契约（常用栏三入口顺序/角色、选区栏四按
+  钮顺序/角色、菜单结构含分隔线、旧按钮成员退役）、无选区隐藏、单选数量
+  与状态、多选门控、忙碌覆盖菜单、范围门控（空名单禁清空）、菜单项触发
+  原入口（批次预选捕获/清空对话框工厂捕获）、键盘可达；既有边界/选区恢
+  复/删除流用例全部保持。**测试坑**：选区栏是挂自身 layout 的 QWidget 容
+  器——布局定位 helper 须把 widget 自身 layout 计入（旧 helper 只扫嵌套
+  子布局）；多选构造须用既有 `_select_extra_row`（裸 select 无 Rows 旗标
+  会被 selectedRows() 漏计）。
+- visual_system：QMenu::item:disabled 双主题声明断言。
+- 双主题探针：菜单项文案/分隔线、范围门控（无批次禁删批次）、选区栏显
+  隐/数量/删除文本/边界置灰、角色（delete=danger/manage=secondary）、
+  按钮右缘不越出页面。
+- 版本三处同步：pyproject 2.9.27 + `APP_VERSION` + 冒烟窗口标题断言。

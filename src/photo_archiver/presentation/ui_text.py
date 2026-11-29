@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import datetime
 
 # ---- 主窗口 · 工具栏 ----
-APP_VERSION = "2.9.26"  # 与 pyproject 同步；标题显示＝运行构建防呆标识（Owner 2026-10-31）。
+APP_VERSION = "2.9.27"  # 与 pyproject 同步；标题显示＝运行构建防呆标识（Owner 2026-10-31）。
 # 2.9.16＝审核中心更换为数据处理中心（已终审簇树形文件夹 + 按簇导出；审批队列整体移除）。
 # 2.9.15＝「归档到该人员」可用态改绿色（success；禁用态自动置灰）。
 # 2.9.14＝单脸硬前提前置到照片墙选区（含多人脸选区直接禁用归档入口）。
