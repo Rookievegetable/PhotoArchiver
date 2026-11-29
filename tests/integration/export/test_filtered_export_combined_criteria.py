@@ -157,8 +157,9 @@ def _select_person(window, person_id) -> None:
 
 
 def _select_status(window, index: int) -> None:
-    # M8 面板化（DEC-06 按图推翻）：状态轴复选框；index 语义＝
-    # (0=pending, 1=approved, 2=rejected, 3=unmatched)，与原下拉项序一致。
+    # 2.9.24 状态轴模式化：先切「按所选状态」（复选框启用），再单选目标状态；
+    # index 语义＝(0=pending, 1=approved, 2=rejected, 3=unmatched)，与原下拉项序一致。
+    window._filter_bar._status_mode_selected_button.click()
     key = ("pending", "approved", "rejected", "unmatched")[index]
     for status_key, check in window._filter_bar._status_checks.items():
         check.setChecked(status_key == key)

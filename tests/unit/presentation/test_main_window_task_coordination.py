@@ -22,12 +22,13 @@ from photo_archiver.application.dtos.cluster_results import (
 from photo_archiver.application.dtos.export import ExportScope
 from photo_archiver.application.dtos.import_draft import ImportDraft
 from photo_archiver.application.dtos.workspace import ModelAvailability, WorkspaceStatus
-from photo_archiver.domain import MatchStatus, PhotoSearchCriteria, RecognitionRun
+from photo_archiver.domain import RecognitionRun
 from photo_archiver.domain.entities import ImportBatch, ImportDraftRow
 from photo_archiver.infrastructure.config import AppSettings
 from photo_archiver.presentation.ui_text import STATUS_CANCELLING, TASK_LABELS
 from photo_archiver.presentation.views import main_window as module
 from photo_archiver.presentation.views.import_preview_dialog import CONFIRM_SYNC_LIMIT
+from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
 from photo_archiver.presentation.views.main_window import MainWindow
 from photo_archiver.workers.events import TaskCancelled, TaskCompleted, TaskFailed, TaskProgress
 from photo_archiver.workers.qt_executor import QtWorkerSignals
@@ -324,8 +325,10 @@ def test_terminal_refresh_keeps_latest_criteria_and_partial_results(
     runnable = Runnable()
     entry, _ = prepare(window, monkeypatch, tmp_path, "import_people", runnable)
     entry()
-    criteria = PhotoSearchCriteria(match_status=MatchStatus.PENDING)
-    window._on_filter_changed(criteria)
+    # 2.9.24：筛选契约＝FilterState（单选状态）；镜像 criteria 与旧协议值等价。
+    state = FilterState(None, None, None, StatusFilterMode.SELECTED, ("pending",))
+    window._on_filter_changed(state)
+    expected_criteria = state.status_criteria("pending")
     search = Mock(return_value=[])
     all_photos = Mock(return_value=[])
     catalog = Mock(return_value=[])
@@ -338,13 +341,13 @@ def test_terminal_refresh_keeps_latest_criteria_and_partial_results(
     getattr(runnable.signals, kind).emit(event)
     # 首次调用 = 列表刷新（criteria 快照）；其后 4 次 = 状态计数回填
     # （参考图 M8：状态复选框带计数，DEC-06 按图推翻——逐状态 push-down 查询）。
-    assert search.call_args_list[0] == call(criteria)
+    assert search.call_args_list[0] == call(expected_criteria)
     assert search.call_count == 5
     # 1 次 = 页头全库统计回填（参考图 M2：共 N 张照片 · M 人；只读 list_all）。
     all_photos.assert_called_once()
     # 2 次 = 筛选人员轴刷新 + 页头人员统计（均为只读 list_persons）。
     assert catalog.call_count == 2
-    assert window._current_criteria is criteria
+    assert window._current_criteria == expected_criteria
 
 
 def test_cancel_exception_restores_retry_without_false_cancellation(window, monkeypatch, tmp_path):

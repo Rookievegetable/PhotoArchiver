@@ -77,6 +77,7 @@ from photo_archiver.presentation.controllers.workspace_controller import (
 )
 from photo_archiver.presentation import ui_text as text
 from photo_archiver.presentation import visual_style
+from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
 from photo_archiver.presentation.task_coordinator import TaskCoordinator
 from photo_archiver.presentation.views.overview_page import OverviewPage
 from photo_archiver.presentation.ui_text import (
@@ -299,9 +300,10 @@ class MainWindow(QMainWindow):
         self._context = context
         self._task_coordinator = TaskCoordinator(self)
         self._current_criteria: PhotoSearchCriteria | None = None
-        # DEC-06 按图推翻：状态多选时 FilterBar 发多条 criteria 的元组；
-        # 单条时 _current_criteria 镜像既有单条语义（导出/刷新复用）。
-        self._current_criteria_list: tuple[PhotoSearchCriteria, ...] = ()
+        # 2.9.24 筛选契约：FilterBar 发 FilterState 快照（显式三态——全部
+        # 状态/自选 1..N 并集/自选零选＝零结果），替代旧"空元组/None 双义"。
+        # 单条镜像语义保留（导出范围 hold point 兼容）。
+        self._filter_state: FilterState | None = None
         self._photos_by_id: dict[UUID, Photo] = {}
         self._action_states: dict[QAction, tuple[bool, str]] = {}
         self._workspace_controller = WorkspaceController(context.services.workspace_readiness)
@@ -724,10 +726,12 @@ class MainWindow(QMainWindow):
         layout.addLayout(batch_row)
         self._library_run_filter_id = None
 
-        # B2 搜索/筛选：FilterBar（右侧面板形态），发 criteria_changed → 刷新
-        # 列表；criteria 空元组/None 时回退 list_all。
+        # B2 搜索/筛选：FilterBar（右侧面板形态），发 filter_changed（FilterState
+        # 快照）→ 刷新列表。2.9.24：清除按钮经 clear_requested 汇入窗口统一
+        # 清除入口（含识别批次复位，单次刷新协调）。
         self._filter_bar = FilterBar(self)
-        self._filter_bar.criteria_changed.connect(self._on_filter_changed)
+        self._filter_bar.filter_changed.connect(self._on_filter_changed)
+        self._filter_bar.clear_requested.connect(self._clear_all_filters)
 
         # 选择态操作栏（Batch 4 语义保持 + 2026-09-30 选中态优化）：选择操作
         # 簇靠左、业务批量动作右对齐。「全选」常驻可见——0 选区时也能建立第一
@@ -827,7 +831,8 @@ class MainWindow(QMainWindow):
         filtered_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         filtered_title.setWordWrap(True)
         self._empty_clear_button = QPushButton(text.PHOTO_EMPTY_FILTERED_ACTION, empty_filtered)
-        self._empty_clear_button.clicked.connect(self._filter_bar.clear)
+        # 2.9.24：空态清除与筛选面板清除走同一处理路径（统一复位含批次）。
+        self._empty_clear_button.clicked.connect(self._clear_all_filters)
         empty_filtered_layout.addStretch(1)
         empty_filtered_layout.addWidget(filtered_title)
         empty_filtered_layout.addWidget(
@@ -839,6 +844,28 @@ class MainWindow(QMainWindow):
         busy_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         busy_label.setWordWrap(True)
         self._photo_list_stack.addWidget(busy_label)  # index 3: 任务中
+        # 2.9.24 第 4 空态：自选模式零勾选状态——说明原因并提供只切回
+        # 「全部状态」的动作（保留人员/时间/批次条件，不同于"清除筛选"）。
+        zero_status = QWidget(self)
+        style_empty_state_card(zero_status)
+        zero_status_layout = QVBoxLayout(zero_status)
+        zero_title = QLabel(text.PHOTO_EMPTY_ZERO_STATUS_TITLE, zero_status)
+        zero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        zero_title.setWordWrap(True)
+        self._empty_show_all_button = QPushButton(
+            text.PHOTO_EMPTY_ZERO_STATUS_ACTION, zero_status,
+        )
+        self._empty_show_all_button.clicked.connect(
+            self._on_show_all_statuses_clicked,
+        )
+        assign_role(self._empty_show_all_button, ROLE_SECONDARY)
+        zero_status_layout.addStretch(1)
+        zero_status_layout.addWidget(zero_title)
+        zero_status_layout.addWidget(
+            self._empty_show_all_button, 0, Qt.AlignmentFlag.AlignHCenter,
+        )
+        zero_status_layout.addStretch(1)
+        self._photo_list_stack.addWidget(zero_status)  # index 4: 自选零状态
         layout.addWidget(self._photo_list_stack, 1)
 
         # activated unifies double-click and Enter without opening two dialogs.
@@ -1140,11 +1167,13 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, text.WORKSPACE_MODEL_HELP_TITLE, text.WORKSPACE_MODEL_HELP)
 
     def _update_photo_empty_state(self) -> None:
-        """Pick the empty-state page — never confuse the two kinds of "none".
+        """Pick the empty-state page — never confuse the kinds of "none".
 
         Rows present → the wall. Otherwise: a running task explains the wait,
-        a photo-less library invites scanning, and a filtered empty result
-        offers the one-click "clear filters" escape (Batch 4 decision).
+        a photo-less library invites scanning, a self-selected zero-status
+        filter explains itself (2.9.24：零选状态＝明确零结果，绝不隐式回退
+        全库) with a mode-only escape, and a filtered empty result offers the
+        one-click "clear filters" escape (Batch 4 decision).
         """
         if self._photo_list_model.rowCount() > 0:
             self._photo_list_stack.setCurrentIndex(0)
@@ -1155,6 +1184,10 @@ class MainWindow(QMainWindow):
         status = self._workspace_controller.status
         if status is not None and not status.has_photos:
             self._photo_list_stack.setCurrentIndex(1)
+            return
+        state = self._filter_state
+        if state is not None and state.zero_status:
+            self._photo_list_stack.setCurrentIndex(4)  # 自选零状态
             return
         self._photo_list_stack.setCurrentIndex(2)
 
@@ -1238,36 +1271,62 @@ class MainWindow(QMainWindow):
             parent=self,
         ).exec()
 
-    def _on_filter_changed(self, criteria: object) -> None:
-        """Reload photos filtered by the supplied criteria, or all when None.
+    def _on_filter_changed(self, state: object) -> None:
+        """Apply the FilterBar's FilterState snapshot and refresh the wall.
 
         Synchronous on the UI thread: ``search_photos`` is fast SQL push-down
         (<50ms typical), no Worker submission per the dual-strategy decision.
-        ``criteria`` is typed ``object`` because Qt Signal carries it opaquely;
-        the FilterBar emits ``tuple[PhotoSearchCriteria, ...] | None``（DEC-06
-        按图推翻＝状态多选：多选时窗口做各状态查询结果的并集，顺序按首发
-        状态出现序去重保持）。单条 criteria 时 ``_current_criteria`` 保持既有
-        单条语义（导出 FILTERED 范围/刷新复用零变化）；多条时置 ``None``——
-        导出 FILTERED 范围需要单一 criteria 表达，多选状态下该范围按既有
-        "未启用筛选"提示处理（导出为只读操作，无破坏性）。
+        ``state`` is typed ``object`` because Qt Signal carries it opaquely;
+        the FilterBar emits a :class:`FilterState`（2.9.24 显式三态契约）：
+
+        1. **全部状态**：按人员/日期轴查询（无任何轴约束时 list_all）；
+        2. **自选 1..N 状态**：逐状态查询并集（按首发状态出现序去重保持）；
+        3. **自选零状态**：明确空集——绝不调用 ``list_photos()`` 等全库查询
+           兜底（旧"全不选仍显示全部"的双义契约退役）。
+
+        人员/日期/状态 AND；被选状态之间 OR；识别批次交集在
+        ``_refresh_photo_list`` 叠加。单条镜像 ``_current_criteria`` 保留既有
+        hold-point 语义（全部状态＝轴条件、单选状态＝该状态 criteria、多选/
+        零选＝None——零选由 ``FilterState.zero_status`` 显式表达，下游不得
+        当作未启用筛选）。筛选变化同时清空旧选区，避免残留选区作用于新结果。
         """
-        if isinstance(criteria, PhotoSearchCriteria):
-            # 兼容单条 criteria 直接调用（历史调用点/测试协议）。
-            criteria_list: tuple[PhotoSearchCriteria, ...] = (criteria,)
-        elif isinstance(criteria, (list, tuple)):
-            criteria_list = tuple(
-                c for c in criteria if isinstance(c, PhotoSearchCriteria)
+        if not isinstance(state, FilterState):
+            logger.warning("Ignoring non-FilterState filter emission: {!r}", state)
+            return
+        self._filter_state = state
+        if state.status_mode is StatusFilterMode.ALL:
+            self._current_criteria = (
+                state.axes if state.has_axis_constraints else None
             )
+        elif len(state.selected_statuses) == 1:
+            self._current_criteria = state.status_criteria(state.selected_statuses[0])
         else:
-            criteria_list = ()
-        # F2: mirror the criteria into the sole UI holding point (a conditions
-        # snapshot, not a result-set copy — the export re-queries via
-        # PhotoRepository.search at execution time).
-        self._current_criteria_list = criteria_list
-        self._current_criteria = (
-            criteria_list[0] if len(criteria_list) == 1 else None
-        )
+            self._current_criteria = None
+        # 旧结果集的选区不得残留并作用于新结果（切换模式/条件一律清空）。
+        self._photo_list.clearSelection()
         self._refresh_photo_list()
+
+    def _clear_all_filters(self) -> None:
+        """统一清除入口：人员 + 状态（模式与勾选）+ 日期 + 识别批次。
+
+        FilterBar.clear 复位面板三轴并单次发射；批次下拉经 blockSignals 复
+        位、不再各自触发查询（避免重复刷新）；清除后显示完整照片库、摘要
+        与结果总数随刷新回填、旧选区一并清空（_on_filter_changed 内统一
+        clearSelection）。空结果页与筛选面板的清除按钮同走本入口。
+        """
+        combo = self._library_run_combo
+        combo.blockSignals(True)
+        try:
+            combo.setCurrentIndex(0)
+        finally:
+            combo.blockSignals(False)
+        self._library_run_filter_id = None
+        self._library_delete_run_button.setEnabled(False)
+        self._filter_bar.clear()
+
+    def _on_show_all_statuses_clicked(self) -> None:
+        """空态「显示全部状态」：只把状态模式切回全部状态，其余条件保留."""
+        self._filter_bar.set_status_mode_all()
 
     def _build_status(self) -> None:
         """Create the status bar with progress, label and the cancel button.
@@ -1819,6 +1878,20 @@ class MainWindow(QMainWindow):
                 ids.append(pid)
         return tuple(ids)
 
+    def _criteria_list_from_state(
+        self, state: FilterState | None,
+    ) -> tuple[PhotoSearchCriteria, ...]:
+        """Translate a FilterState into the criteria tuple for the ALL branch.
+
+        全部状态模式：有轴约束 → 单条轴条件 criteria；无约束 → 空元组（走
+        list_all）。``None``（构造期占位，从未收到发射）→ 空元组。
+        """
+        if state is None:
+            return ()
+        if state.status_mode is StatusFilterMode.ALL:
+            return (state.axes,) if state.has_axis_constraints else ()
+        return tuple(state.status_criteria(key) for key in state.selected_statuses)
+
     def _refresh_photo_list(self) -> None:
         """Reload photos from the repository into the model.
 
@@ -1828,25 +1901,31 @@ class MainWindow(QMainWindow):
         """
         # 追加轮 22：批次轴下拉随刷新重填（新扫描产生新运行；值扫描保持选择）。
         self._refresh_library_runs()
-        criteria_list = getattr(self, "_current_criteria_list", ())
-        if len(criteria_list) > 1:
-            # DEC-06 按图推翻：状态多选 = 各状态查询并集（按首发状态出现序
-            # 去重保持；push-down 查询 <50ms/条，本地库可接受）。
+        # 2.9.24 筛选三态（分支只读 FilterState 显式字段，不从元组形状反推）：
+        # 零选状态＝明确空集；自选 1..N＝逐状态并集（出现序去重）；全部状态
+        # ＝轴条件查询（无轴约束回退 list_all）。批次交集随其后叠加。
+        state = self._filter_state
+        if state is not None and state.zero_status:
+            photos: list[Photo] = []  # 自选零状态：绝不回退全库查询
+        elif state is not None and state.status_mode is StatusFilterMode.SELECTED:
             photos = []
             seen: set[UUID] = set()
-            for criteria_item in criteria_list:
-                for photo in self._photo_list_controller.search_photos(criteria_item):
+            for key in state.selected_statuses:
+                for photo in self._photo_list_controller.search_photos(
+                    state.status_criteria(key),
+                ):
                     if photo.id is not None and photo.id not in seen:
                         seen.add(photo.id)
                         photos.append(photo)
         else:
+            criteria_list = self._criteria_list_from_state(state)
             photos = (
-                self._photo_list_controller.search_photos(self._current_criteria)
-                if self._current_criteria is not None
+                self._photo_list_controller.search_photos(criteria_list[0])
+                if criteria_list
                 else self._photo_list_controller.list_photos()
             )
         # 追加轮 22：照片库批次轴——选中具体运行时，墙面只显示该运行输入
-        # 快照内的照片（与人员名单的批次筛选同构；快照读 <50ms，可同步）。
+        # 快照内的照片（与其他筛选结果取交集；快照读 <50ms，可同步）。
         run_filter = getattr(self, "_library_run_filter_id", None)
         if run_filter is not None and photos:
             run_photo_ids = set(
@@ -1858,6 +1937,15 @@ class MainWindow(QMainWindow):
                 photo for photo in photos
                 if photo.id is not None and photo.id in run_photo_ids
             ]
+        # 2.9.24：批次已显示在工具栏下拉；摘要展示整体条件时由面板统一呈现
+        # 批次段（回填非筛选变化，不触发查询）。
+        self._filter_bar.set_run_filter_part(
+            text.FILTER_SUMMARY_RUN.format(
+                name=self._library_run_combo.currentText(),
+            )
+            if run_filter is not None
+            else None,
+        )
         # Batch 4: identity map for the detail dialog + live result count.
         self._photos_by_id = {
             photo.id: photo for photo in photos if photo.id is not None
@@ -1913,7 +2001,10 @@ class MainWindow(QMainWindow):
         combo.blockSignals(False)
 
     def _on_library_run_changed(self, index: int) -> None:
-        """批次轴切换：重设运行过滤并刷新照片墙（全部照片＝不过滤）。"""
+        """批次轴切换：重设运行过滤并刷新照片墙（全部照片＝不过滤）。
+
+        2.9.24：批次属筛选条件——切换一并清空旧选区（不得残留作用于新结果）。
+        """
         if self._task_coordinator.is_busy:
             return
         combo = self._library_run_combo
@@ -1921,6 +2012,7 @@ class MainWindow(QMainWindow):
         self._library_delete_run_button.setEnabled(
             self._library_run_filter_id is not None,
         )
+        self._photo_list.clearSelection()
         self._refresh_photo_list()
 
     def _on_library_delete_run_clicked(self) -> None:
@@ -1964,18 +2056,17 @@ class MainWindow(QMainWindow):
     def _update_status_counts(self) -> None:
         """回填状态复选框计数（参考图 M8；按当前人员/时间轴逐状态查询）.
 
-        四次 push-down 查询（每状态一次，共享人员/时间轴）；查询失败降级为
-        清空计数（仅状态文案），绝不阻塞照片墙刷新。
+        四次 push-down 查询（每状态一次，共享人员/时间轴）——轴条件取自
+        :class:`FilterState`（2.9.24：自选零状态时同样保留这些轴，绝不因状
+        态集合为空回退全库计数）；批次交集照常叠加。查询失败降级为清空计
+        数（仅状态文案），绝不阻塞照片墙刷新。
         """
         counts: dict[str, int] = {}
         try:
-            from photo_archiver.domain import MatchStatus, UNMATCHED
-
-            criteria_list = getattr(self, "_current_criteria_list", ())
-            axes = criteria_list[0] if criteria_list else None
-            person_id = axes.person_id if axes is not None else None
-            captured_from = axes.captured_from if axes is not None else None
-            captured_to = axes.captured_to if axes is not None else None
+            # ``None``（从未发射）＝无轴约束的全量口径（与旧行为一致）。
+            state = self._filter_state or FilterState(
+                None, None, None, StatusFilterMode.ALL, (),
+            )
             run_filter = getattr(self, "_library_run_filter_id", None)
             run_photo_ids = (
                 set(
@@ -1987,16 +2078,7 @@ class MainWindow(QMainWindow):
                 else None
             )
             for key in ("pending", "approved", "rejected", "unmatched"):
-                if key == "unmatched":
-                    criteria = PhotoSearchCriteria(
-                        person_id=person_id, match_status=UNMATCHED,
-                        captured_from=captured_from, captured_to=captured_to,
-                    )
-                else:
-                    criteria = PhotoSearchCriteria(
-                        person_id=person_id, match_status=MatchStatus(key),
-                        captured_from=captured_from, captured_to=captured_to,
-                    )
+                criteria = state.status_criteria(key)
                 matches = self._photo_list_controller.search_photos(criteria)
                 counts[key] = (
                     sum(
