@@ -371,6 +371,80 @@ Owner 指示：「重新修改照片筛选条件状态，只保留全选键与�
   摘要零选文案；全选 → unrestricted；部分勾选 → 剩余状态列表。
 - 版本三处同步：pyproject 2.9.25 + `APP_VERSION` + 冒烟窗口标题断言。
 
+## 11. 追加轮（2026-11-30，v2.9.26）：「识别与复核」页批次与代际上下文整理
 
+Owner 开发方案直接下发执行（不改聚类算法/匹配规则/业务规则；照片筛选双
+键按已验收设计保留）。
 
+### 页面重组（data_processing_page.py）
 
+- 标题 `DATA_CENTER_TITLE` 值改为「识别与复核」（与导航
+  `NAV_RECOGNITION_REVIEW` 统一；错误标题/空态/导出/归档相关文案中的页面
+  名同步）。
+- UI 重组为两卡：**新建聚类**（SectionTitle + 分区说明；特征数据（识别
+  批次）下拉 + 人员名单范围下拉 + 运行按钮 + 删除记录按钮——tooltip 动
+  态携带目标识别批次标签）与**浏览与复核结果**（聚类代际下拉 + 「打开该
+  代际终审工作台」主按钮 + 刷新按钮 + 分区说明）；簇卡/照片墙栈随其后。
+  原单卡三按钮行随之拆分（「查看聚类结果」按钮更名并迁入浏览区）。
+- 代际完整对象：`self._generations` 缓存 `list_runs()` 返回的
+  `FaceClusterRun` 列表；新增只读方法 `selected_generation()`（完整实体：
+  id/recognition_run_id/parameters）、`selected_generation_roster_snapshot()`
+  （四态解析）、`roster_scope_options()`（(batch_id, 展示名) 序列，供快
+  照存在性校验与覆盖选择器）。
+- 刷新语义：`refresh(preferred_generation_id=None)`——优先级＝任务终态
+  新代际 > 仍存在的当前选择 > 最新可用代际（显式回退；list_runs newest-
+  first 首位即最新）。复核按钮门控改按 `selected_generation()`（与新建聚
+  类区解耦）；代际切换联动复核按钮；忙碌门控/删除门控/空态/错误重试不变。
+
+### 名单快照解析（新文件 presentation/roster_snapshot.py）
+
+- `RosterSnapshotState` 三态（ALL/BATCH/REQUIRES_SELECTION）+ `RosterSnapshot`
+  （batch_id/batch_label/hint）+ 纯函数 `resolve_roster_snapshot(parameters,
+  known_batches)` 四态表：键存在且为 None＝全部名单；有效批次＝该批次；
+  键缺失/不可解析/批次已删＝REQUIRES_SELECTION（绝不静默回落全部名单）。
+
+### 终审对话框（cluster_results_dialog.py）
+
+- 新增向后兼容可选参数：`initial_cluster_run_id`（首次加载优先选中；一次
+  性消费；不属于所传识别运行 → 记日志回退最新代际；后续刷新保留用户当前
+  选择）、`roster_scope_options`（None＝旧协议 source_batch_id 单一口径，
+  零变化）。
+- 传入选项后：代际参数对象随 refresh 缓存（`_generation_runs`），名单口
+  径**按当前代际快照解析**（对话框内切换代际随该代际重解析）——有效快照
+  ＝只读来源说明（"名单范围：全部名单/批次X（本代际快照）"）；异常快照＝
+  显式覆盖选择器（占位哨兵 `_SCOPE_UNSET` 与「全部名单」的 None 数据区分
+  ——显式选择全部名单亦为一次明确选择）+ 门控提示。
+- 建议口径链：`_resolved_source_batch_id()`（快照 ALL→None / BATCH→批次 /
+  REQUIRES→覆盖选择）喂 `_effective_roster` 与 `StartSuggestPairingsCommand`；
+  `_update_generate_button_state` 增加 `_roster_scope_resolved()` 门控（占
+  位未选＝禁用）。查看结果/终审确认/忽略恢复/批量操作/缩略图不受解析失败
+  影响。
+
+### 主窗口（main_window.py）
+
+- `_on_cluster_results_clicked`：复核上下文改读页面 `selected_generation()`
+  （对话框锚定该代际的 recognition_run_id + initial_cluster_run_id +
+  roster_scope_options）——「新建聚类」区选择不再影响终审口径；无代际时
+  状态栏 `CLUSTER_PAGE_NO_GENERATION`。
+- 聚类终态：`_refresh_task_results` 增加 `preferred_generation_id` 形参；
+  `_on_completed` 从 `FaceClusterRun` 结果取 id 传入（新代际即时成为浏览
+  目标）；失败/取消/手动刷新不传＝保留当前选择。
+- `_on_cluster_run_clicked`（新运行）继续读新建聚类区两选择器，语义不变。
+
+### 测试与门禁
+
+- data_processing 29 用例：标题/分区/三范围标签、selected_generation 完整
+  对象、删除回退最新、终态优选新代际、快照四态表、可用性门控拆分。
+- results_dialog 20 用例：初始代际选中/不属于该运行安全回退/刷新保留当前。
+- pairing 49 用例：快照批次锁定口径（命令 source_batch_id＝快照批次）、
+  None＝全部名单、键缺失/批次已删/无效 → 生成禁用 + 显式选择（全部名单
+  亦须显式）后才可生成、异常不阻断只读浏览、对话框内切代际随快照重解析。
+  **测试坑**：`isVisible()` 需 dialog.show()——未显示的对话框用
+  `isHidden()` 断言；配对 harness 的 `add_generation` 返回 (run, clusters)
+  元组须解包。
+- ui_wiring 11 用例：页面选中代际＝对话框 run_id + initial id 一致（双识
+  别运行锚点各挂一代际）；task_coordination 两用例改 `refresh()`（新契约
+  无代际无复核目标——须播种一代）。
+- 双主题探针：标题/两分区/三范围标签在位；复核按钮空态禁用；页面 976px
+  宽无溢出。
+- 版本三处同步：pyproject 2.9.26 + `APP_VERSION` + 冒烟窗口标题断言。
