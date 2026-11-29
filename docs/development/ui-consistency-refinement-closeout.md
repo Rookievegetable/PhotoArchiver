@@ -187,3 +187,65 @@ Owner 开发方案直接下发执行（范围＝主导航栏及其文案、样�
   `NAV_OVERVIEW/NAV_PEOPLE/NAV_DATA_PROCESSING/_snap_nav_to_page` 残留。
 - 版本三处同步：pyproject 2.9.22 + `APP_VERSION` + 冒烟窗口标题断言。
 
+## 8. 追加轮（2026-11-29，v2.9.23）：工作台升级为可操作任务首页
+
+Owner 开发方案直接下发执行（范围＝工作台、主窗口相关 UI、文案、样式及
+对应测试；不改业务规则，不新增人员/照片总数查询）。
+
+### 呈现模型（OverviewPresenter / OverviewModel）
+
+- `OverviewStep.done: bool` → `state: StepState` 三分 StrEnum
+  （`done/pending/none`）——状态规则唯一来源在 presenter，view 只渲染
+  徽章与文案，不从字符串反推业务状态。
+- **「已完成」严格受限**：第 4 步（人工审核）仅在待复核=0 **且存在已批准
+  成果**（archivable>0）时报完成；第 5 步（安全归档）为 0 一律「暂无」
+  （快照无已归档数，无法证实归档链路已完成）；「暂无待复核」「暂无可
+  归档」的说明文案如实呈现"可能尚无结果、也可能均已处理"两种可能，
+  杜绝把「暂无任务」误报成「已完成」。
+- 新增 `status_items`（五项 `OverviewStatusItem`：人员名单/照片库/待补
+  特征/待复核/可归档——全部来自既有 WorkspaceStatus 字段）与 `loaded`
+  标志（快照未加载 → view 显示明确说明、不渲染无效按钮）。
+- 主 CTA 优先级保持既有规则（空库/缺特征→扫描、模型缺失→说明、有待
+  复核→前往识别与复核、可归档→归档、缺归档根→设置）。
+
+### 界面（OverviewPage / MainWindow）
+
+- 主 CTA 恢复显示（推翻 2026-10-30「概览页 CTA 不显示」裁决），成为全局
+  唯一下一步入口；布局＝标题/欢迎横幅 → 下一步操作卡（按钮＋推荐原因，
+  原因取呈现模型 primary_tooltip 上屏）→ 工作区状态卡（五列 label+value）
+  → 五步流程卡（每卡恢复状态徽章＝符号＋文字：✓已完成=success、
+  ○待办=warning、–暂无=neutral，非仅色）。
+- 快照未加载（loaded=False）：CTA 卡整体隐藏、状态卡切换为未加载说明、
+  五步卡全隐——无死按钮。
+- 照片库页头通用「下一步」按钮退役（`_next_step_button` 与
+  `_match_next_button`/`_archive_next_button` 别名、`_on_workspace_next`
+  分发一并撤除；`WORKSPACE_NEXT_*` 标签表退役）；该页仅保留照片库特有
+  操作（空库扫描 CTA、筛选轴、批次轴、全选/清除、批量归档/删除）。
+- **忙碌互斥补漏**：CTA 可见后，忙碌期间的快照刷新不得复活按钮——
+  `_refresh_workspace_state` 在 `render_model` 后重申
+  `set_busy(coordinator.is_busy, label)`（旧实现只有隐藏按钮时无此问题）。
+- 「前往识别与复核」跳转后导航高亮与可见页一致（2.9.22 恒等映射行 3）。
+
+### 文案（ui_text）
+
+- CTA 导航文案纠偏：「前往审核」→「前往识别与复核」（不暗示一键完成）、
+  「前往归档设置」→「打开归档设置」（打开的是对话框）。
+- 欢迎横幅改为任务首页定位说明；新增状态区五项标签/取值、步骤「暂无」
+  态徽章与说明文案、步骤完成态说明（人员已导入/照片已登记）。
+
+### 样式（visual_style）
+
+- 零新增选择器：Badge（severity success/warning/neutral）、StatValue、
+  Card、SectionTitle、PageSubtitle 全部复用既有集中式 QSS；双主题探针
+  （1200×800 浅/深）实证四块依次下排不溢出、徽章与状态可辨。
+
+### 测试与门禁
+
+- presenter 13 用例：五步状态矩阵×状态组合、状态区五项、loaded 标志、
+  「全处理完仍报暂非完成」语义钉死；workspace_state 引导断言整体迁移到
+  工作台 CTA（含忙碌禁用/终态恢复/review 跳转导航一致/模型说明/归档链）；
+  photo_library 退役断言＋特有操作在位；visual 结构/徽章 severity/未加载
+  态/几何（140px 卡高上限保持）。
+- 版本三处同步：pyproject 2.9.23 + `APP_VERSION` + 冒烟窗口标题断言。
+
+
