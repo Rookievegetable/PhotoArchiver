@@ -316,9 +316,7 @@ FILTER_DATE_FORMAT = "%Y-%m-%d"
 # ---- 照片库 · 页头（参考图 M2 视觉对齐；非破坏性新增键） ----
 LIBRARY_PAGE_TITLE = "照片库"
 LIBRARY_PAGE_STATS = "共 {photos} 张照片 · {persons} 人"
-# DEC-07 按图推翻（单按钮）：引导行单一主按钮的通用标签基准；实际标签仍由
-# workspace guidance 的 next_action 标签表驱动（WORKSPACE_NEXT_*）。
-WORKSPACE_NEXT_STEP_BUTTON = "下一步"
+# 2.9.23：照片库页头通用「下一步」按钮退役——全局唯一下一步入口＝工作台。
 
 # ---- 照片库 · 空态三态（Batch 4） ----
 PHOTO_EMPTY_LIBRARY_TITLE = "库中还没有照片——扫描照片目录后，照片会出现在这里。"
@@ -895,12 +893,8 @@ WORKSPACE_ARCHIVE_EMPTY = "暂无可归档照片；请在「数据处理中心�
 # Owner 2026-11-23 交互审计：无待终审且无可归档时不再给「完成终审」空指引。
 WORKSPACE_NOTHING_PENDING = "当前没有待处理任务。"
 WORKSPACE_ARCHIVE_READY = "有 {count} 张照片可归档；选中照片时仅归档选区。"
-WORKSPACE_NEXT_IMPORT = "下一步：导入人员"
-WORKSPACE_NEXT_SCAN = "扫描文件夹（登记并提取特征）"
-WORKSPACE_NEXT_REVIEW = "前往数据处理中心（完成终审）"
-WORKSPACE_NEXT_ARCHIVE = "开始归档"
-WORKSPACE_NEXT_SETTINGS = "前往归档设置"
-WORKSPACE_NEXT_MODEL = "查看模型配置说明"
+# 2.9.23：照片库页通用「下一步」按钮退役（全局唯一下一步入口＝工作台 CTA），
+# WORKSPACE_NEXT_* 按钮标签表随之撤除。
 # 概览页审核步骤卡空态文案（步骤语义保留：数据口径不变）。
 REVIEW_EMPTY = "暂无待审核结果。扫描照片时会对单脸照片自动生成识别记录；已完成审核的结果不会在此重复显示。"
 WORKSPACE_CANCEL_IDLE = "当前没有可取消的活动任务。"
@@ -955,38 +949,62 @@ DATA_TOOLS_REANALYZE_DESC = "对全部照片重新运行登记、特征提取与
 DATA_TOOLS_DELETE_PERSON_DESC = "删除人员及其归属关系，涉及归档数据，不可逆，需逐项确认。"
 DATA_TOOLS_CARD_TOOLTIP = "{description}\n{tooltip}"
 
-# ---- 主窗口 · 概览页（流程驱动工作台） ----
+# ---- 主窗口 · 工作台（2.9.23 升级为可操作任务首页：CTA 唯一入口） ----
 OVERVIEW_TITLE = "归档工作台"
+# 欢迎横幅文案（severity=info Banner）：说明本页是当前工作区的任务首页。
+OVERVIEW_WELCOME = "这里是当前工作区的任务首页：查看各步骤进度，并从推荐的下一步操作开始。"
+# 下一步操作卡（呈现模型驱动：按钮＝实际动作文案，说明行＝推荐原因）。
+OVERVIEW_NEXT_CAPTION = "下一步"
+OVERVIEW_STATUS_CAPTION = "工作区状态"
 OVERVIEW_STEP_IMPORT = "导入人员"
 OVERVIEW_STEP_SCAN = "扫描照片"
 # 任务书 §3：识别并入扫描（特征提取），步骤名如实反映。
 OVERVIEW_STEP_FEATURES = "人脸识别（扫描时自动）"
 OVERVIEW_STEP_REVIEW = "人工审核"
 OVERVIEW_STEP_ARCHIVE = "安全归档"
+# 步骤状态徽章（符号＋文字，非仅色，§10-7；三分＝已完成/待办/暂无任务）。
 OVERVIEW_STEP_DONE_MARK = "✓"
 OVERVIEW_STEP_TODO_MARK = "○"
+OVERVIEW_STEP_NONE_MARK = "–"
 OVERVIEW_STEP_DONE = "已完成"
-# 阶段 2 概览重组（§4-B 五步卡＋欢迎横幅）：步骤卡状态行的未完成态文字，
-# 与既有 OVERVIEW_STEP_DONE 配对（状态＝符号＋文字，非仅色，§10-7）。
 OVERVIEW_STEP_TODO = "待办"
-# 欢迎横幅文案（severity=info Banner；措辞待 Owner 对照设计板校准，UNVERIFIED）。
-OVERVIEW_WELCOME = "欢迎使用 PhotoArchiver：按下方五个步骤完成首次归档。"
+OVERVIEW_STEP_NONE = "暂无"
 OVERVIEW_STEP_IMPORT_TODO = "先导入人员名单，识别结果才能归属到人。"
+OVERVIEW_STEP_IMPORT_DONE = "人员名单已导入，识别结果可归属到人。"
 OVERVIEW_STEP_SCAN_TODO = "扫描照片目录：登记入库并自动提取人脸特征。"
-OVERVIEW_STEP_REVIEW_TODO = "人工确认识别结果；批准后才可归档。"
+OVERVIEW_STEP_SCAN_DONE = "照片已登记入库；扫描时自动提取人脸特征。"
+# 「暂无」与「已完成」严格区分：待复核/可归档为 0 不代表流程完成（可能
+# 尚无识别结果，也可能均已处理完），文案如实呈现两种可能。
+OVERVIEW_STEP_REVIEW_NONE = "暂无待复核项：可能尚无识别结果，或结果均已处理完毕。"
+OVERVIEW_STEP_ARCHIVE_NONE = "暂无可归档照片：批准的识别结果会出现在这里。"
 OVERVIEW_STEP_ARCHIVE_NOTE = "批准的识别结果将按拍摄时间归档到本地归档根目录。"
-OVERVIEW_STEP_FORMAT = "{mark} {label}　·　{detail}"
 OVERVIEW_PRIVACY_NOTE = (
     "所有照片与识别数据均保存在本机：处理全程离线完成，无需账号，不会自动上传任何文件。"
 )
+# 主 CTA 文案＝实际动作；页面跳转类入口用「前往+目标页」导航文案，
+# 不暗示点击即完成（「前往审核」曾误导为可一键完成审核，已纠偏）。
 OVERVIEW_PRIMARY_ARCHIVE = "开始归档"
-OVERVIEW_PRIMARY_REVIEW = "前往审核"
+OVERVIEW_PRIMARY_REVIEW = "前往识别与复核"
 OVERVIEW_PRIMARY_IMPORT = "导入人员"
 OVERVIEW_PRIMARY_SCAN = "扫描照片"
-OVERVIEW_PRIMARY_SETTINGS = "前往归档设置"
+OVERVIEW_PRIMARY_SETTINGS = "打开归档设置"
 OVERVIEW_PRIMARY_MODEL = "查看模型说明"
 OVERVIEW_PRIMARY_BUSY = "{label}正在进行，请等待当前任务结束后再开始新操作。"
 OVERVIEW_STATUS_NONE = "工作区状态尚未加载。"
+# 工作区状态区（五项现有快照字段；不新增人员/照片总数查询）。
+OVERVIEW_STATUS_LABEL_PERSONS = "人员名单"
+OVERVIEW_STATUS_LABEL_PHOTOS = "照片库"
+OVERVIEW_STATUS_LABEL_FEATURES = "待补特征"
+OVERVIEW_STATUS_LABEL_REVIEW = "待复核"
+OVERVIEW_STATUS_LABEL_ARCHIVE = "可归档"
+OVERVIEW_STATUS_PERSONS_OK = "已导入"
+OVERVIEW_STATUS_PERSONS_NONE = "未导入"
+OVERVIEW_STATUS_PHOTOS_OK = "已有照片"
+OVERVIEW_STATUS_PHOTOS_NONE = "库中无照片"
+OVERVIEW_STATUS_FEATURES_READY = "已齐"
+OVERVIEW_STATUS_COUNT_PHOTOS = "{count} 张"
+OVERVIEW_STATUS_COUNT_ITEMS = "{count} 项"
+OVERVIEW_STATUS_NONE_VALUE = "暂无"
 
 
 # ---- 照片登记删除（Phase E E-4，ADR-034 D1/D3） ----

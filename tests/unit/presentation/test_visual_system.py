@@ -954,9 +954,9 @@ def test_render_people_stats_card_paints_surface(qapp, theme: str) -> None:
 
 
 def test_overview_page_renders_banner_and_five_step_cards(qtbot) -> None:
-    """概览页结构：info 横幅＋五张步骤卡；render_model/set_busy 契约不变。"""
+    """工作台结构：info 横幅＋CTA 卡＋状态卡＋五张步骤卡；渲染契约不变。"""
     from photo_archiver.presentation.controllers.overview_presenter import (
-        OverviewModel, OverviewStep,
+        OverviewModel, OverviewStatusItem, OverviewStep, StepState,
     )
 
     page = OverviewPage()
@@ -968,30 +968,56 @@ def test_overview_page_renders_banner_and_five_step_cards(qtbot) -> None:
     assert banners[0].testAttribute(Qt.WidgetAttribute.WA_StyledBackground)
 
     cards = page.findChildren(QFrame, CARD_OBJECT_NAME)
-    assert len(cards) == 5
+    assert len(cards) == 7  # CTA 卡 + 状态卡 + 五张步骤卡
     assert all(card.testAttribute(Qt.WidgetAttribute.WA_StyledBackground) for card in cards)
 
-    # CTA 契约（test_overview_primary_cta_is_primary 之外的结构级回归）。
+    # CTA 契约（2.9.23：恢复显示——全局唯一下一步入口）。
     assert button_role(page._primary_button) == ROLE_PRIMARY
 
     steps = tuple(
-        OverviewStep(label=f"步骤{i}", done=i % 2 == 0, detail=f"说明{i}")
+        OverviewStep(
+            label=f"步骤{i}",
+            state=StepState.DONE if i % 2 == 0 else StepState.PENDING,
+            detail=f"说明{i}",
+        )
         for i in range(5)
     )
-    page.render_model(OverviewModel(steps, "scan", text.OVERVIEW_PRIMARY_SCAN, "tip"))
-    # Owner 2026-10-30：概览页 CTA 恒不显示；引导态数据（文本/tooltip/启用）
-    # 仍按模型跟踪。
-    assert page._primary_button.isHidden()
+    status_items = tuple(
+        OverviewStatusItem(label=f"项{i}", value=f"值{i}") for i in range(5)
+    )
+    page.render_model(OverviewModel(
+        steps, "scan", text.OVERVIEW_PRIMARY_SCAN, "tip",
+        status_items=status_items,
+    ))
+    # 2.9.23：CTA 显示（有主操作）；引导态数据（文本/tooltip/启用）按模型
+    # 跟踪；推荐原因非仅 tooltip。
+    assert not page._primary_button.isHidden()
     assert page._primary_button.text() == text.OVERVIEW_PRIMARY_SCAN
     assert page._primary_button.toolTip() == "tip"
     assert page._primary_button.isEnabled()
-    assert not any(card.isHidden() for card in cards)
-    # 追加轮 23（Owner）＋阶段 2 §4-B：卡片＝序号＋标题＋说明（徽章撤除）。
-    first_labels = {label.text() for label in cards[0].findChildren(QLabel)}
-    assert first_labels == {"1", "步骤0", "说明0"}
-    assert {label.text() for label in cards[1].findChildren(QLabel)} == {
-        "2", "步骤1", "说明1",
+    assert page._cta_reason.text() == "tip"
+    assert not page._cta_reason.isHidden()
+    assert not any(card.isHidden() for card in page._step_cards)
+    # 状态卡：五列 label/value 按 model 渲染。
+    assert [label.text() for label in page._status_labels] == [
+        f"项{i}" for i in range(5)
+    ]
+    assert [value.text() for value in page._status_values] == [
+        f"值{i}" for i in range(5)
+    ]
+    # 步骤卡＝序号＋标题＋状态徽章（符号＋文字，非仅色）＋说明。
+    first_labels = {label.text() for label in page._step_cards[0].findChildren(QLabel)}
+    assert first_labels == {
+        "1", "步骤0", "说明0",
+        f"{text.OVERVIEW_STEP_DONE_MARK} {text.OVERVIEW_STEP_DONE}",
     }
+    assert {label.text() for label in page._step_cards[1].findChildren(QLabel)} == {
+        "2", "步骤1", "说明1",
+        f"{text.OVERVIEW_STEP_TODO_MARK} {text.OVERVIEW_STEP_TODO}",
+    }
+    # 徽章 severity：done=success / pending=warning。
+    assert page._step_badges[0].property(SEVERITY_PROPERTY) == "success"
+    assert page._step_badges[1].property(SEVERITY_PROPERTY) == "warning"
 
     page.set_busy(True, "扫描")
     assert not page._primary_button.isEnabled()
@@ -1000,10 +1026,14 @@ def test_overview_page_renders_banner_and_five_step_cards(qtbot) -> None:
     assert page._primary_button.isEnabled()
     assert page._primary_button.toolTip() == "tip"
 
-    # 空快照（启动未加载）：五卡全隐、无 CTA——只渲染模型内容。
-    page.render_model(OverviewModel((), None, "", ""))
-    assert all(card.isHidden() for card in cards)
-    assert page._primary_button.isHidden()
+    # 空快照（启动未加载）：五卡全隐、CTA 卡整体隐藏、状态区显示未加载说明。
+    page.render_model(OverviewModel((), None, "", "", status_items=(), loaded=False))
+    assert all(card.isHidden() for card in page._step_cards)
+    assert page._cta_card.isHidden()
+    assert not page._primary_button.isVisible()
+    assert page._status_cells.isHidden()
+    assert not page._status_unloaded.isHidden()
+    assert page._status_unloaded.text() == text.OVERVIEW_STATUS_NONE
 
 
 def test_overview_five_step_strip_geometry(qtbot) -> None:
@@ -1014,14 +1044,15 @@ def test_overview_five_step_strip_geometry(qtbot) -> None:
     靠换行收敛高度，不引入自研 FlowLayout）。
     """
     from photo_archiver.presentation.controllers.overview_presenter import (
-        OverviewModel, OverviewStep,
+        OverviewModel, OverviewStep, StepState,
     )
 
     page = OverviewPage()
     qtbot.addWidget(page)
     steps = tuple(
         OverviewStep(
-            label=f"步骤标题{i}", done=i % 2 == 0,
+            label=f"步骤标题{i}",
+            state=StepState.PENDING,
             detail=f"第{i}步说明文字较长，会自动换行到第二行内容。",
         )
         for i in range(5)

@@ -230,12 +230,13 @@ def test_overview_primary_cta_tracks_the_five_states(
     nav.state.value = status
     nav.window._refresh_workspace_state()
     button = nav.window._overview_page._primary_button
-    # Owner 2026-10-30：概览页 CTA 不再显示（按钮对象保留承载引导态数据）；
-    # 文本/模型/启用语义仍逐态跟踪。
-    assert not button.isVisible()
+    # 2.9.23（任务首页升级）：CTA 恢复显示——全局唯一下一步入口＝工作台；
+    # 文本/模型/启用语义逐态跟踪，推荐原因随模型呈现（非仅 tooltip）。
+    assert button.isVisible()
     assert button.text() == expected_label
     assert nav.window._overview_page._model.primary == expected_primary
     assert button.isEnabled()
+    assert nav.window._overview_page._cta_reason.text() != ""
 
 
 def test_overview_cta_routes_through_the_real_scan_picker(nav, monkeypatch) -> None:
@@ -532,6 +533,8 @@ def test_busy_disables_data_tools_and_overview_cta_then_restores(nav) -> None:
     assert all(not action.isEnabled() for action in window._conflicting_actions)
     assert not window._export_action.isEnabled()
     assert window._export_action.toolTip() == text.STATUS_TASK_BUSY.format(label="扫描")
+    # 2.9.23：工作台 CTA 忙碌禁用但保持可见（任务互斥语义，非隐藏）。
+    assert window._overview_page._primary_button.isVisible()
     assert not window._overview_page._primary_button.isEnabled()
     window._task_coordinator.release(reservation)
     window._on_task_state_changed()

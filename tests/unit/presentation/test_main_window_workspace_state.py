@@ -1,4 +1,8 @@
-"""Batch2 readiness rendering and next-step routing without workers or model IO."""
+"""Batch2 readiness rendering and workbench CTA routing without workers or model IO.
+
+2.9.23（任务首页升级）：照片库页通用「下一步」按钮退役——引导断言全部
+迁移到工作台 CTA（OverviewPresenter → OverviewPage → _on_overview_primary）。
+"""
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -10,7 +14,7 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QItemSelectionModel, Qt
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from photo_archiver.application.dtos.import_draft import ImportDraft
 from photo_archiver.application.dtos.workspace import ModelAvailability, WorkspaceStatus
@@ -60,22 +64,24 @@ def workspace(qtbot, make_sqlite_context, monkeypatch, tmp_path):
 def test_initial_snapshot_queries_effective_root_and_explains_empty_actions(workspace):
     window = workspace.window
     workspace.query.assert_called_once_with(workspace.root)
-    # 任务书 §3：识别入口并入扫描——主工具栏无 match 动作；特征引导经
-    # _match_next_button 呈现（EMPTY → 扫描，名单不再设门槛）。
-    assert not hasattr(window, "_match_action")
+    # 2.9.23：照片库页通用「下一步」按钮退役（全局唯一下一步入口＝工作台）。
+    assert not hasattr(window, "_next_step_button")
+    assert not hasattr(window, "_on_workspace_next")
     assert not window._archive_action.isEnabled()
     assert window._archive_action.toolTip() == text.WORKSPACE_ROOT_UNAVAILABLE
-    # 2.9.16：审核动作随审核中心退役移除；概览审核步骤卡仍读数据口径。
+    # 2.9.16：审核动作随审核中心退役移除；工作台审核步骤卡仍读数据口径。
     assert not hasattr(window, "_review_action")
     assert not window._delete_photos_action.isEnabled()
     assert window._delete_photos_action.toolTip() == text.DELETE_PHOTOS_NO_SELECTION
-    window._nav_list.setCurrentRow(1)  # 照片库页（页面栈 1＝导航行 1）：next 引导按钮宿主页
-    # DEC-07 按图推翻（2026-10-30）：引导行合并为单一主按钮；feature 轴优先
-    # （EMPTY → 扫描），archive 轴动作仍可经工具栏/导航触达。
-    assert isinstance(window._next_step_button, QPushButton)
-    assert window._next_step_button.isVisible()
-    assert window._next_step_button.isEnabled()
-    assert window._next_step_button.property("next_action") == "scan"
+    # 工作台 CTA：EMPTY → 扫描（可见可用；任务书 §3 名单不再设门槛）。
+    button = window._overview_page._primary_button
+    assert button.isVisible()
+    assert button.isEnabled()
+    assert button.text() == text.OVERVIEW_PRIMARY_SCAN
+    assert window._overview_page._model.primary == "scan"
+    # 状态区如实呈现空库事实（未导入/库中无照片/暂无）。
+    assert window._overview_page._status_values[0].text() == text.OVERVIEW_STATUS_PERSONS_NONE
+    assert window._overview_page._status_values[1].text() == text.OVERVIEW_STATUS_PHOTOS_NONE
     assert not window._cancel_action.isEnabled()
 
 
@@ -83,36 +89,43 @@ def test_initial_snapshot_queries_effective_root_and_explains_empty_actions(work
     (replace(READY, has_photos=False, pending_match_count=0),
      text.REFUSAL_NO_PHOTOS, "scan"),
     # 任务书 §3：缺特征照片由下一次扫描按增量规则补齐——引导指向扫描；
-    # 特征齐备时引导指向审核（按钮不再有隐藏态，任何状态都有下一步）。
-    (replace(READY, pending_match_count=0), text.WORKSPACE_FEATURES_READY, "review"),
+    # 特征齐备时引导前往识别与复核（说明行＝待复核数，比旧按钮的特征轴
+    # tooltip 更贴切——呈现模型自己的 tooltip 表为准）。
+    (replace(READY, pending_match_count=0),
+     text.STATUS_PENDING_REVIEW_COUNT.format(count=2), "review"),
     (replace(READY, model_availability=ModelAvailability.MISSING),
      text.WORKSPACE_MODEL_MISSING, "model"),
     (replace(READY, model_availability=ModelAvailability.UNKNOWN),
      text.WORKSPACE_MODEL_UNKNOWN, "model"),
 ])
-def test_refresh_replaces_feature_guidance_and_next_step(
+def test_refresh_updates_overview_cta_and_reason(
     workspace, status, feature_tooltip, next_action,
 ):
     window = workspace.window
-    window._nav_list.setCurrentRow(1)  # next 引导按钮宿主页（页面栈 1＝导航行 1）
     workspace.state.value = replace(status, archivable_count=0)
     window._refresh_workspace_state()
-    assert window._next_step_button.toolTip() == feature_tooltip
-    assert window._next_step_button.isVisible()
-    assert window._next_step_button.property("next_action") == next_action
+    model = window._overview_page._model
+    assert model.primary == next_action
+    assert model.primary_tooltip == feature_tooltip
+    button = window._overview_page._primary_button
+    assert button.isVisible()
+    assert button.isEnabled()
+    assert button.toolTip() == feature_tooltip
+    assert window._overview_page._cta_reason.text() == feature_tooltip
     assert not window._archive_action.isEnabled()
     assert window._archive_action.toolTip() == text.WORKSPACE_ARCHIVE_EMPTY
     workspace.state.value = READY
     window._refresh_workspace_state()
-    assert window._match_next_button.toolTip() == text.WORKSPACE_MATCH_READY.format(count=3)
-    assert window._match_next_button.property("next_action") == "scan"
+    model = window._overview_page._model
+    assert model.primary == "scan"
+    assert model.primary_tooltip == text.WORKSPACE_MATCH_READY.format(count=3)
+    assert window._overview_page._cta_reason.text() == text.WORKSPACE_MATCH_READY.format(count=3)
     assert window._archive_action.isEnabled()
     assert window._archive_action.toolTip() == text.WORKSPACE_ARCHIVE_READY.format(count=1)
 
 
-def test_completed_review_routes_next_step_to_archive(workspace):
+def test_completed_review_routes_overview_cta_to_archive(workspace):
     window = workspace.window
-    window._nav_list.setCurrentRow(1)  # 照片库页（页面栈 1＝导航行 1）
     workspace.state.value = replace(
         READY,
         pending_match_count=0,
@@ -121,9 +134,9 @@ def test_completed_review_routes_next_step_to_archive(workspace):
     )
     window._refresh_workspace_state()
 
-    assert window._next_step_button.property("next_action") == "archive"
-    assert window._next_step_button.text() == text.WORKSPACE_NEXT_ARCHIVE
-    assert window._next_step_button.toolTip() == text.WORKSPACE_ARCHIVE_READY.format(count=1)
+    assert window._overview_page._model.primary == "archive"
+    assert window._overview_page._primary_button.text() == text.OVERVIEW_PRIMARY_ARCHIVE
+    assert window._overview_page._cta_reason.text() == text.WORKSPACE_ARCHIVE_READY.format(count=1)
 
 
 def test_completed_review_with_unavailable_root_routes_to_settings(workspace):
@@ -136,11 +149,11 @@ def test_completed_review_with_unavailable_root_routes_to_settings(workspace):
     )
     window._refresh_workspace_state()
 
-    assert window._next_step_button.property("next_action") == "settings"
-    assert window._next_step_button.toolTip() == text.WORKSPACE_ROOT_UNAVAILABLE
+    assert window._overview_page._model.primary == "settings"
+    assert window._overview_page._cta_reason.text() == text.WORKSPACE_ROOT_UNAVAILABLE
 
 
-def test_archive_next_button_invokes_existing_archive_entry(workspace, monkeypatch, qtbot):
+def test_overview_cta_invokes_existing_archive_entry(workspace, monkeypatch, qtbot):
     window = workspace.window
     workspace.state.value = replace(
         READY,
@@ -152,7 +165,7 @@ def test_archive_next_button_invokes_existing_archive_entry(workspace, monkeypat
     archive = Mock()
     monkeypatch.setattr(window, "_on_archive_clicked", archive)
 
-    qtbot.mouseClick(window._next_step_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(window._overview_page._primary_button, Qt.MouseButton.LeftButton)
 
     archive.assert_called_once_with()
 
@@ -206,16 +219,15 @@ def test_refresh_while_reserved_keeps_actions_locked_then_uses_cached_latest(wor
     workspace.state.value = READY
     window._refresh_workspace_state()
     assert all(not action.isEnabled() for action in window._conflicting_actions)
-    assert not window._match_next_button.isEnabled()
-    assert not window._archive_next_button.isEnabled()
+    # 2.9.23：工作台 CTA 忙碌禁用且刷新不得复活（可见后任务互斥必须如实）。
+    assert window._overview_page._primary_button.isVisible()
+    assert not window._overview_page._primary_button.isEnabled()
     workspace.query.reset_mock()
     window._task_coordinator.release(reservation)
     workspace.query.assert_not_called()
     assert window._scan_action.isEnabled()
     assert window._archive_action.isEnabled()
     assert not window._delete_photos_action.isEnabled()
-    assert not window._match_next_button.isVisible()
-    assert not window._archive_next_button.isVisible()
 
 
 class Runnable:
@@ -262,7 +274,6 @@ def test_terminal_refresh_restores_latest_not_pre_task_action_state(
     workspace, monkeypatch, kind, initial, latest,
 ):
     window = workspace.window
-    window._nav_list.setCurrentRow(1)  # next 引导按钮宿主页（页面栈 1＝导航行 1）
     workspace.state.value = initial
     window._refresh_workspace_state()
     runnable = Runnable()
@@ -270,8 +281,7 @@ def test_terminal_refresh_restores_latest_not_pre_task_action_state(
     window._on_import_clicked()
     assert window._task_coordinator.is_busy
     assert all(not action.isEnabled() for action in window._conflicting_actions)
-    assert not window._match_next_button.isEnabled()
-    assert not window._archive_next_button.isEnabled()
+    assert not window._overview_page._primary_button.isEnabled()
     assert window._cancel_action.isEnabled()
     workspace.state.value = latest
     workspace.query.reset_mock()
@@ -287,10 +297,10 @@ def test_terminal_refresh_restores_latest_not_pre_task_action_state(
     assert not window._delete_photos_action.isEnabled()
     assert not window._cancel_action.isEnabled()
     if latest is EMPTY:
-        assert window._match_next_button.property("next_action") == "scan"
+        assert window._overview_page._model.primary == "scan"
         assert window._archive_action.toolTip() == text.WORKSPACE_ROOT_UNAVAILABLE
-        assert window._match_next_button.isVisible() and window._match_next_button.isEnabled()
-        assert window._archive_next_button.isVisible() and window._archive_next_button.isEnabled()
+        button = window._overview_page._primary_button
+        assert button.isVisible() and button.isEnabled()
 
 
 def test_scan_picker_uses_preferred_import_root(workspace, monkeypatch):
@@ -330,32 +340,32 @@ def test_people_import_picker_uses_preferred_import_root(workspace, monkeypatch)
 # ClusterExportDialog 流程覆盖，数据中心侧用例随之退役。
 
 
-def test_feature_next_button_routes_to_folder_picker(workspace, monkeypatch, qtbot):
-    # 任务书 §3：缺特征/空库引导均指向扫描——文件夹选择器入口。
+def test_overview_cta_routes_to_folder_picker(workspace, monkeypatch, qtbot):
+    # 任务书 §3：缺特征/空库引导均指向扫描——文件夹选择器入口（工作台 CTA）。
     window = workspace.window
     workspace.state.value = EMPTY
     window._refresh_workspace_state()
     picker = Mock(return_value="")
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", picker)
-    qtbot.mouseClick(window._match_next_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(window._overview_page._primary_button, Qt.MouseButton.LeftButton)
     picker.assert_called_once()
     assert not window._task_coordinator.is_busy
 
 
 @pytest.mark.parametrize("route, state_value", [
-    # DEC-07 按图推翻（单按钮）：按钮路由由 feature 轴引导驱动——特征齐备 →
-    # 审核；settings 路由归导航「设置」行、scan 路由见
-    # test_feature_next_button_routes_to_folder_picker（模态文件夹选择器须注入）。
+    # 2.9.23（任务首页升级）：工作台 CTA 路由由呈现模型驱动——特征齐备 →
+    # 前往识别与复核；settings 路由＝打开设置对话框、scan 路由见
+    # test_overview_cta_routes_to_folder_picker（模态文件夹选择器须注入）。
     ("review", replace(READY, archivable_count=0, pending_match_count=0)),
 ])
-def test_next_button_invokes_decorated_dialog_handler_after_idle_and_refreshes(
+def test_overview_cta_invokes_decorated_dialog_handler_after_idle_and_refreshes(
     workspace, monkeypatch, qtbot, route, state_value,
 ):
     window = workspace.window
     workspace.state.value = state_value
     window._refresh_workspace_state()
-    button = window._next_step_button
-    assert button.property("next_action") == route
+    button = window._overview_page._primary_button
+    assert window._overview_page._model.primary == route
     calls = []
 
     def execute():
@@ -365,8 +375,8 @@ def test_next_button_invokes_decorated_dialog_handler_after_idle_and_refreshes(
         workspace.state.value = READY
         return 1
 
-    # 2.9.16：review 路由（终审语义）导航到数据处理中心（Owner 2026-11-22
-    # 迁移主线·阶段 2：终审动作迁至数据处理中心，导航行 3/页面栈 3）。
+    # review 路由＝页面跳转（导航文案，不暗示完成复核）——直达识别与复核
+    # （Owner 2026-11-22 迁移主线·阶段 2：导航行 3/页面栈 3）。
     reservation = window._task_coordinator.reserve("busy")
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     assert calls == []
@@ -375,8 +385,8 @@ def test_next_button_invokes_decorated_dialog_handler_after_idle_and_refreshes(
     workspace.query.reset_mock()
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     if route == "review":
-        assert window._pages.currentIndex() == 3  # 数据处理中心（页面栈 3）
-        assert window._nav_list.currentRow() == 3
+        assert window._pages.currentIndex() == 3  # 识别与复核（页面栈 3）
+        assert window._nav_list.currentRow() == 3  # 导航高亮与可见页一致
     # 原模态 execute() 内的状态翻转（PENDING→READY）由这里等价复现，
     # 使随后的动作恢复断言与既有基线保持同一。
     workspace.state.value = READY
@@ -385,13 +395,13 @@ def test_next_button_invokes_decorated_dialog_handler_after_idle_and_refreshes(
     assert window._archive_action.isEnabled()
 
 
-def test_model_next_button_shows_help_without_starting_recognition(workspace, monkeypatch, qtbot):
+def test_model_overview_cta_shows_help_without_starting_recognition(workspace, monkeypatch, qtbot):
     window = workspace.window
     workspace.state.value = replace(READY, model_availability=ModelAvailability.MISSING)
     window._refresh_workspace_state()
     start = Mock()
     monkeypatch.setattr(window._recognition_run_controller, "start_run", start)
-    qtbot.mouseClick(window._match_next_button, Qt.MouseButton.LeftButton)
+    qtbot.mouseClick(window._overview_page._primary_button, Qt.MouseButton.LeftButton)
     QMessageBox.information.assert_called_once_with(
         window, text.WORKSPACE_MODEL_HELP_TITLE, text.WORKSPACE_MODEL_HELP,
     )

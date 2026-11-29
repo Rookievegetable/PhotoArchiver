@@ -659,9 +659,10 @@ class MainWindow(QMainWindow):
         """Build the photo-library page (filter bar, photo wall, selection ops).
 
         The frequent primary flow stays reachable from the window toolbar;
-        this page carries the library-specific surface: filter axis, next-step
-        guidance row, the photo wall with its empty state, and the
-        selection-scoped delete action (Batch 2 semantics preserved).
+        this page carries the library-specific surface: filter axis, the photo
+        wall with its empty state, and the selection-scoped delete action
+        (Batch 2 semantics preserved). 2.9.23：通用「下一步」引导撤除——
+        全局唯一下一步入口在工作台。
         """
         page = QWidget(self)
         page_layout = QHBoxLayout(page)
@@ -671,21 +672,9 @@ class MainWindow(QMainWindow):
         # 参考图 M2：页头「照片库」标题＋全库统计副标题（统计数据经
         # _update_library_stats 回填；M3 全局搜索框＝图有码无的新增交互，
         # 未在 Owner 五项按图推翻清单内——保守值不实施）。
-        # DEC-07 按图推翻 + 参考图基线（Owner 2026-10-30）：单一「下一步」
-        # 主按钮从标题下方独立行移至页头右侧（参考图头部右上角主操作位）；
-        # 语义仍由 workspace guidance 驱动（feature 轴优先、archive 轴兜底），
-        # 标签/tooltip/next_action 属性机制零变化；被合并的第二引导动作仍可
-        # 经窗口工具栏（导入/扫描/审核/归档）触达。
-        self._next_step_button = QPushButton(self)
-        self._next_step_button.setVisible(False)
-        self._next_step_button.clicked.connect(
-            lambda checked=False: self._on_workspace_next(self._next_step_button),
-        )
-        assign_role(self._next_step_button, ROLE_PRIMARY)
-        # 兼容别名：双按钮时代的测试与调用点迁移至单按钮（DEC-07 按图推翻）。
-        self._match_next_button = self._next_step_button
-        self._archive_next_button = self._next_step_button
-
+        # 2.9.23（Owner 任务书）：页头通用「下一步」按钮退役——全局唯一的
+        # 下一步入口＝工作台 CTA（OverviewPresenter 驱动）；本页只保留照片
+        # 库特有操作（空库扫描、筛选、批次、选区归档/删除）。
         header = QWidget(content)
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
@@ -707,7 +696,6 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(library_icon)
         header_layout.addWidget(title_block)
         header_layout.addStretch()
-        header_layout.addWidget(self._next_step_button)
         layout.addWidget(header)
 
         # 追加轮 22（Owner：照片库批次轴）：按识别运行（特征批次）查看照片 +
@@ -1116,6 +1104,11 @@ class MainWindow(QMainWindow):
         # 只反映照片墙，不反映就绪快照）——否则删光照片后仍停留在筛选空态。
         self._update_photo_empty_state()
         self._overview_page.render_model(self._overview_presenter.build())
+        # 2.9.23：工作台 CTA 已可见——忙碌期间刷新不得复活按钮（任务互斥；
+        # render_model 只按模型启用，忙态由这里重申）。
+        self._overview_page.set_busy(
+            self._task_coordinator.is_busy, self._task_coordinator.label,
+        )
 
     def _render_workspace_actions(self) -> None:
         """Selection changes consume cached facts, never re-query the library."""
@@ -1138,40 +1131,9 @@ class MainWindow(QMainWindow):
                 action.setEnabled(guidance.enabled)
                 action.setToolTip(guidance.tooltip)
         self._update_bulk_bar()
-        labels = {
-            "import": text.WORKSPACE_NEXT_IMPORT, "scan": text.WORKSPACE_NEXT_SCAN,
-            "review": text.WORKSPACE_NEXT_REVIEW, "archive": text.WORKSPACE_NEXT_ARCHIVE,
-            "settings": text.WORKSPACE_NEXT_SETTINGS, "model": text.WORKSPACE_NEXT_MODEL,
-        }
-        # DEC-07 按图推翻（单按钮）：feature 轴引导优先、archive 轴兜底——
-        # 两轴 next_action 合流到一个主按钮；标签/属性/置灰机制零变化。
-        feature_guidance = controller.feature_guidance()
-        archive_guidance = controller.archive_guidance()
-        guidance = (
-            feature_guidance
-            if feature_guidance.next_action is not None else archive_guidance
-        )
-        button = self._next_step_button
-        button.setProperty("next_action", guidance.next_action)
-        button.setVisible(guidance.next_action is not None)
-        button.setText(labels.get(guidance.next_action or "", ""))
-        button.setToolTip(guidance.tooltip)
-        button.setEnabled(not busy and guidance.next_action is not None)
-
-    def _on_workspace_next(self, button: QPushButton) -> None:
-        """Dispatch a visible next step through the ordinary guarded entry."""
-        if self._task_coordinator.is_busy:
-            return
-        handlers = {
-            "import": self._on_import_clicked, "scan": self._on_scan_clicked,
-            "review": self._show_data_processing,
-            "settings": self._on_settings_clicked,
-            "model": self._on_model_help_clicked,
-            "archive": self._on_archive_clicked,
-        }
-        handler = handlers.get(button.property("next_action"))
-        if handler is not None:
-            handler()
+        # 2.9.23：照片库页通用「下一步」按钮退役——全局唯一下一步入口＝
+        # 工作台 CTA（OverviewPresenter 驱动，_refresh_workspace_state 已随
+        # 快照重渲染）；feature/archive guidance 仍服务归档动作与工作台。
 
     @_exclusive(text.WORKSPACE_MODEL_HELP_TITLE)
     def _on_model_help_clicked(self) -> None:

@@ -554,11 +554,19 @@ def test_status_counts_backfilled_from_shared_axes(library, monkeypatch) -> None
     assert len(window._filter_bar._status_counts) == 4
 
 
-def test_single_next_step_button_merges_dual_guidance(library) -> None:
-    """DEC-07 按图推翻：引导行单按钮，feature 轴优先（属性机制零变化）。"""
+def test_generic_next_step_button_retired_from_photo_library(library) -> None:
+    """2.9.23（任务首页升级）：照片库页头通用「下一步」按钮退役——全局
+    唯一下一步入口＝工作台 CTA；本页保留照片库特有操作。"""
     window = library.window
-    assert window._next_step_button is window._match_next_button
-    assert window._next_step_button is window._archive_next_button
-    assert window._next_step_button.property("next_action") in (
-        "scan", "review", "settings", "model", "archive",
-    )
+    assert not hasattr(window, "_next_step_button")
+    assert not hasattr(window, "_match_next_button")
+    assert not hasattr(window, "_archive_next_button")
+    assert not hasattr(window, "_on_workspace_next")
+    # 照片库特有操作仍完整在位：筛选、批次轴、全选/清除、批量归档/删除、
+    # 空库扫描 CTA。
+    for attr in (
+        "_filter_bar", "_library_run_combo", "_select_all_button",
+        "_clear_selection_button", "_bulk_archive_button",
+        "_bulk_delete_button", "_empty_scan_button",
+    ):
+        assert getattr(window, attr) is not None
