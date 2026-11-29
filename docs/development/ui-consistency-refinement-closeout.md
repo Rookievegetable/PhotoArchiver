@@ -248,4 +248,83 @@ Owner 开发方案直接下发执行（范围＝工作台、主窗口相关 UI�
   态/几何（140px 卡高上限保持）。
 - 版本三处同步：pyproject 2.9.23 + `APP_VERSION` + 冒烟窗口标题断言。
 
+## 9. 追加轮（2026-11-29，v2.9.24）：照片库状态筛选语义重构
+
+Owner 开发方案直接下发执行（范围＝筛选控件与状态模型、主窗口筛选查询/
+批次复位/空态联动、文案样式与对应测试；人员/日期/批次/业务查询服务不
+变）。
+
+### 筛选状态契约（新文件 presentation/filter_state.py）
+
+- `FilterState`（frozen dataclass）：人员轴 + 日期轴 + `StatusFilterMode`
+  二态（`ALL`/`SELECTED`）+ 已选状态契约键元组 + `person_name`；
+  派生属性 `zero_status`（自选零勾选＝显式零结果标记）、
+  `has_axis_constraints`、`axes`（人员+日期轴 criteria，状态计数用）、
+  `status_criteria(key)`（轴 AND 单状态；"unmatched"＝UNMATCHED 哨兵）。
+- 主窗口查询分支只读显式字段，**不再从空元组/None 双义形状反推**（旧契
+  约中空元组/None 既代表全部结果又代表匹配为空）。
+- `_current_criteria`（单条镜像）保留 hold-point 语义：全部状态＝轴条件
+  （无轴约束 → None＝未启用筛选）、单选状态＝该状态 criteria、多选/零选
+  ＝None（零选由 `zero_status` 显式表达，下游不得当作未启用筛选）；
+  `_current_criteria_list` 退役（由 `_filter_state` + 
+  `_criteria_list_from_state` 取代）。
+
+### FilterBar
+
+- 全选/全不选按钮 → 互斥二态模式控件（`QButtonGroup` exclusive，ROLE_
+  SECONDARY 可勾选按钮；默认「全部状态」）：全部状态＝复选框全勾选并禁
+  用；按所选状态＝启用、勾选并集、零勾选＝零结果；点回全部状态恢复全
+  勾选并清除状态限制。
+- 信号改名 `criteria_changed` → `filter_changed`（发射 FilterState）；
+  新增 `clear_requested`（清除按钮不再自清面板——发信号由主窗口统一协
+  调，含批次复位）；新增 `set_status_mode_all()`（空态动作入口）、
+  `set_run_filter_part()`（批次摘要段回填，不触发发射）、`status_mode`/
+  `last_state` 属性。
+- **clear() 单次发射**：全部控件 blockSignals 静默复位（含模式回全部状
+  态）后末尾单次 `_emit_state`——旧实现每个控件复位各触发一次发射（4-5
+  次刷新），任务书明确要求消除重复刷新。
+- 摘要：全部状态无状态段；自选列出已选状态；零选＝「状态：未选择（结
+  果为空）」绝不显示"未启用筛选"；无筛选交互但已选批次时摘要如实仅显
+  示批次段。
+
+### 主窗口
+
+- `_on_filter_changed`：只接受 FilterState（非 FilterState 发射 warn 忽
+  略——旧 raw criteria 测试协议全部迁移）；三态分支 + clearSelection（旧
+  选区不残留于新结果）。
+- `_refresh_photo_list`：零选状态 → `photos=[]`（绝不 `list_photos()` 兜
+  底）；自选 1..N → 逐状态并集（出现序去重）；全部状态 → 轴条件查询/无
+  约束 list_all；批次交集随后叠加；批次摘要段随刷新回填。
+- `_update_status_counts`：轴条件取自 FilterState——**自选零状态同样保
+  留人员/日期轴**（不回退全库计数）；批次交集照常。
+- **统一清除入口 `_clear_all_filters`**：批次下拉 blockSignals 复位 +
+  `_library_run_filter_id=None` + `FilterBar.clear()`（单次发射 → 单次刷
+  新）；筛选面板清除按钮（经 clear_requested）与空结果页清除按钮同走此
+  路径。
+- 第 4 空态页（栈索引 4）：「尚未选择任何状态，因此没有匹配照片」+
+  「显示全部状态」按钮（只切回模式，人员/时间/批次保留，`_on_show_all_
+  statuses_clicked` → `set_status_mode_all`）；空态优先级＝库空 > 忙碌 >
+  库空态 > 自选零态 > 筛选无结果（库空与忙碌既有行为不变）。
+- 批次切换（`_on_library_run_changed`）同样清空旧选区。
+
+### 测试与门禁
+
+- test_filter_bar.py 全面对象化（37 用例）：模式二态/互斥/禁用/恢复、
+  零选显式标记、单次发射、批次段回填不发射、清除按钮只发 clear_requested、
+  人员轴/时间轴组合、摘要各模式。
+- photo_library 新增 6 用例：零态不回退全库（list_photos 断言不可触达）、
+  显示全部状态保留其余条件、选区不残留、统一清除（单次刷新 + 批次复位 +
+  摘要同步）、摘要区分模式 + 批次段、零选时计数保留轴。**测试坑**：批次
+  下拉 itemData 是 UUID 实例（QVariant 按 identity 比较）——测试选中须值
+  比较；页头统计共用 `list_photos`，单次刷新断言须包 `_refresh_photo_
+  list` 计数而非 list_photos 计数。
+- 集成消费者适配：unmatched_ui_filter/filtered_export_combined_criteria
+  （模式切换后勾选）、task_terminal_refresh/task_coordination（raw
+  criteria → FilterState，镜像改值断言）、export_scope_integration（同
+  前）。
+- 双主题探针：模式按钮 168px ≤ 面板 248px；默认全勾选禁用；零态页在库
+  非空时可达（库空优先级保持既有行为）。
+- 版本三处同步：pyproject 2.9.24 + `APP_VERSION` + 冒烟窗口标题断言。
+
+
 
