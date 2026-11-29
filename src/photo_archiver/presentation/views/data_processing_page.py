@@ -1,26 +1,32 @@
-"""数据处理中心常驻页——聚类与终审工作台（Owner 2026-11-22 迁移主线）.
+"""识别与复核常驻页——聚类与终审工作台（Owner 2026-11-22 迁移主线）.
 
 演进：审核中心退役（2.9.16）→ 已终审簇两级浏览 → Owner 2026-11-22 裁决
-（聚类与终审迁移主线）：**聚类与终审功能自人员与分组页迁入本页**——页面
-成为聚类工作台：人脸聚类卡（特征数据选择 + 人员名单口径选择 + 运行/查看
-结果/记录清理）+ 聚类结果两级浏览（分组卡片墙 → 组内缩略图墙 → 高清详情，
-复用照片库 PhotoWall 管线）。簇导出职责并入「数据工具 · 导出数据」（同一条
-DataCenterController/Worker 管线），本页不再持有导出按钮。
+（聚类与终审迁移主线）：**聚类与终审功能自人员与分组页迁入本页**。2.9.26
+（Owner：批次与代际上下文整理）：页面标题与导航统一为「识别与复核」，UI
+分**两个清楚的区域**——
 
-匹配语义（Owner 2026-11-22 裁决）：执行人脸聚类时按本页所选**人员名单**
-（全部名单或指定导入批次）与所选特征数据（照片批次）生成配对建议——名单
-口径随聚类命令进入代际参数快照，正式归属仍须人工终审确认。
+- **新建聚类**：特征数据（识别批次）+ 人员名单范围 + 运行按钮 + 记录删
+  除入口。两个选择器只决定**新运行**的输入（名单口径随聚类命令进代际参
+  数快照），不影响已有代际的终审。
+- **浏览与复核结果**：聚类代际选择器 + 代内全部簇两级浏览（分组卡片墙 →
+  组内缩略图墙 → 高清详情，复用照片库 PhotoWall 管线）+「打开该代际终审
+  工作台」+ 刷新。终审使用的名单范围以**该代际的参数快照**为准（缺失/
+  无效/批次已删时要求显式选择，绝不静默回落全部名单——
+  :mod:`photo_archiver.presentation.roster_snapshot`）。
 
 布局契约::
 
-    [📁 图标] 数据处理中心
+    [📁 图标] 识别与复核
              副标题（簇数/照片数统计）
-    ┌ 人脸聚类卡 ──────────────────────────────────────────┐
-    │ 特征数据 [▾]  人员名单 [▾]                           │
-    │              [▶运行人脸聚类] [查看聚类结果] [删除该运行记录…] │
-    │ 提示语（匹配口径说明）                                │
+    ┌ 新建聚类 ────────────────────────────────────────────┐
+    │ 特征数据（识别批次）[▾]  人员名单范围 [▾]            │
+    │ [▶运行人脸聚类] [删除该运行记录…]（含目标批次提示）   │
+    │ 分区说明（两个选择器只决定新运行的输入）              │
     └──────────────────────────────────────────────────────┘
-    [聚类代际 ▾]  [刷新]
+    ┌ 浏览与复核结果 ──────────────────────────────────────┐
+    │ 聚类代际 [▾]  [打开该代际终审工作台] [刷新]          │
+    │ 分区说明（终审按当前选中代际与其名单快照）           │
+    └──────────────────────────────────────────────────────┘
     QStackedWidget:
       0 分组视图：QListWidget#GroupGrid 文件夹卡片（图标+簇NN 人名+N 张）
       1 照片视图：[‹ 返回分组] [组名 · N 张] + QListView#PhotoWall 缩略图墙
@@ -49,7 +55,7 @@ from PySide6.QtWidgets import (
 from photo_archiver.application.dtos.cluster_results import (
     ClusterCardView,
 )
-from photo_archiver.domain import Photo
+from photo_archiver.domain import FaceClusterRun, Photo
 from photo_archiver.presentation import visual_style
 from photo_archiver.presentation.controllers.data_center_controller import (
     DataCenterController,
@@ -57,8 +63,11 @@ from photo_archiver.presentation.controllers.data_center_controller import (
 from photo_archiver.presentation.controllers.photo_list_controller import (
     PhotoListController,
 )
+from photo_archiver.presentation.roster_snapshot import (
+    RosterSnapshot,
+    resolve_roster_snapshot,
+)
 from photo_archiver.presentation.ui_text import (
-    CLUSTER_PAGE_GROUP,
     CLUSTER_PAGE_HINT,
     CLUSTER_PAGE_NO_RUNS,
     CLUSTER_PAGE_RESULTS_BUTTON,
@@ -71,6 +80,7 @@ from photo_archiver.presentation.ui_text import (
     DATA_CENTER_CLUSTER_NAME,
     DATA_CENTER_CLUSTER_NAME_UNNAMED,
     DATA_CENTER_CLUSTER_PHOTOS,
+    DATA_CENTER_DELETE_RUN_TOOLTIP,
     DATA_CENTER_EMPTY_DETAIL,
     DATA_CENTER_EMPTY_TITLE,
     DATA_CENTER_ERROR_DETAIL,
@@ -87,6 +97,9 @@ from photo_archiver.presentation.ui_text import (
     DATA_CENTER_CARD_STATUS_UNKNOWN,
     DATA_CENTER_RUN_LABEL,
     DATA_CENTER_RUN_NONE,
+    DATA_CENTER_SECTION_NEW,
+    DATA_CENTER_SECTION_REVIEW,
+    DATA_CENTER_SECTION_REVIEW_HINT,
     DATA_CENTER_SUBTITLE,
     DATA_CENTER_TITLE,
     PEOPLE_PAGE_DELETE_RUN_RECORD_BUTTON,
@@ -166,6 +179,9 @@ class DataProcessingPage(QWidget):
         self._delete_run_record = delete_run_record
         self._clusters: list[ClusterCardView] = []
         self._current_cluster: ClusterCardView | None = None
+        # 聚类代际完整对象缓存（2.9.26：selected_generation/名单快照解析的
+        # 上下文权威来源；_reload_runs 每次刷新重建）。
+        self._generations: list[FaceClusterRun] = []
         self._photos_by_id: dict[UUID, Photo] = {}
         self._busy = False
         self._last_deletion_message = ""
@@ -188,7 +204,11 @@ class DataProcessingPage(QWidget):
     # ---- UI construction ----
 
     def _build_ui(self) -> None:
-        """Lay out the header, clustering card, generation toolbar, and views."""
+        """Lay out the header, the two sections, and the results views.
+
+        2.9.26 两分区：新建聚类卡（新运行输入）与浏览与复核结果卡（代际选
+        择 + 终审入口 + 刷新），选择器各归其区、互不混淆。
+        """
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(12)
@@ -215,22 +235,7 @@ class DataProcessingPage(QWidget):
         layout.addWidget(header)
 
         layout.addWidget(self._build_clustering_card())
-
-        toolbar = QWidget(self)
-        toolbar_layout = QHBoxLayout(toolbar)
-        toolbar_layout.setContentsMargins(0, 0, 0, 0)
-        run_label = QLabel(DATA_CENTER_RUN_LABEL, toolbar)
-        self._run_combo = QComboBox(toolbar)
-        self._run_combo.setMinimumWidth(280)
-        self._run_combo.currentIndexChanged.connect(self._on_run_changed)
-        toolbar_layout.addWidget(run_label)
-        toolbar_layout.addWidget(self._run_combo)
-        toolbar_layout.addStretch()
-        self._refresh_button = QPushButton(DATA_CENTER_REFRESH_BUTTON, toolbar)
-        self._refresh_button.clicked.connect(self.refresh)
-        assign_role(self._refresh_button, ROLE_SECONDARY)
-        toolbar_layout.addWidget(self._refresh_button)
-        layout.addWidget(toolbar)
+        layout.addWidget(self._build_review_card())
 
         self._views = QStackedWidget(self)
         self._views.addWidget(self._build_groups_view())  # index 0: 分组视图
@@ -240,25 +245,26 @@ class DataProcessingPage(QWidget):
         layout.addWidget(self._views, 1)
 
     def _build_clustering_card(self) -> QWidget:
-        """Build the clustering run card（迁移自人员页，新增名单口径选择）.
+        """Build the 新建聚类 card（特征数据/名单范围只决定新运行的输入）.
 
-        页面只发请求信号——运行/结果对话框由主窗口按既有任务管线处理；
-        「删除该运行记录…」保留页内弹窗语义（迁移前人员页同款）。
+        页面只发请求信号——运行/终审对话框由主窗口按既有任务管线处理；
+        「删除该运行记录…」保留页内弹窗语义（tooltip 与确认内容均携带目标
+        识别批次标签）。
         """
         card = QFrame(self)
         style_card(card)
         card_layout = QVBoxLayout(card)
-        group_title = QLabel(CLUSTER_PAGE_GROUP, card)
+        group_title = QLabel(DATA_CENTER_SECTION_NEW, card)
         style_section_title(group_title)
         card_layout.addWidget(group_title)
 
-        # 两行布局（1200px 窗口宽度约束：单行「双下拉+三按钮」会把窗口最小
-        # 宽度顶破 1200px，实测 1252px）——第一行＝选择器，第二行＝动作。
+        # 两行布局（1200px 窗口宽度约束：单行「双下拉+多按钮」会顶破最小
+        # 宽度）——第一行＝选择器，第二行＝动作。
         selector_row = QHBoxLayout()
         selector_row.addWidget(QLabel(CLUSTER_PAGE_RUN_LABEL, card))
         self._cluster_run_combo = QComboBox(card)
         self._cluster_run_combo.setMinimumWidth(280)
-        # 切换特征数据 → 查看结果/删除记录可用性随锚点变化。
+        # 切换特征数据 → 运行/删除记录可用性随锚点变化。
         self._cluster_run_combo.currentIndexChanged.connect(
             self._on_cluster_selection_changed,
         )
@@ -267,8 +273,8 @@ class DataProcessingPage(QWidget):
         selector_row.addWidget(QLabel(DATA_CENTER_ROSTER_LABEL, card))
         self._roster_combo = QComboBox(card)
         self._roster_combo.setMinimumWidth(220)
-        # 名单口径仅随聚类命令进快照，不联动已渲染内容（与人员页批次筛选
-        # 不联动统计的既有口径一致）。
+        # 名单口径仅随聚类命令进快照（新运行输入），不联动已渲染内容
+        # （与人员页批次筛选不联动统计的既有口径一致）。
         selector_row.addWidget(self._roster_combo)
         selector_row.addStretch()
         card_layout.addLayout(selector_row)
@@ -279,15 +285,6 @@ class DataProcessingPage(QWidget):
         assign_role(self._cluster_run_button, ROLE_PRIMARY)
         assign_button_icon(self._cluster_run_button, "play", token("pa-accent-text"))
         action_row.addWidget(self._cluster_run_button)
-        self._cluster_results_button = QPushButton(CLUSTER_PAGE_RESULTS_BUTTON, card)
-        self._cluster_results_button.clicked.connect(
-            self.cluster_results_requested.emit,
-        )
-        assign_role(self._cluster_results_button, ROLE_SECONDARY)
-        assign_button_icon(
-            self._cluster_results_button, "view", token("pa-text-secondary"),
-        )
-        action_row.addWidget(self._cluster_results_button)
         self._delete_run_record_button = QPushButton(
             PEOPLE_PAGE_DELETE_RUN_RECORD_BUTTON, card,
         )
@@ -304,10 +301,56 @@ class DataProcessingPage(QWidget):
 
         hint = QLabel(CLUSTER_PAGE_HINT, card)
         hint.setWordWrap(True)
+        style_page_subtitle(hint)
         card_layout.addWidget(hint)
         self._cluster_hint = QLabel("", card)
         self._cluster_hint.setWordWrap(True)
         card_layout.addWidget(self._cluster_hint)
+        return card
+
+    def _build_review_card(self) -> QWidget:
+        """Build the 浏览与复核结果 card（代际驱动浏览与终审）.
+
+        「打开该代际终审工作台」＝当前选中聚类代际的目标终审入口；复核按
+        该代际的名单参数快照执行（缺失/无效时在对话框内要求显式选择）。
+        """
+        card = QFrame(self)
+        style_card(card)
+        card_layout = QVBoxLayout(card)
+        group_title = QLabel(DATA_CENTER_SECTION_REVIEW, card)
+        style_section_title(group_title)
+        card_layout.addWidget(group_title)
+
+        toolbar = QWidget(card)
+        toolbar_layout = QHBoxLayout(toolbar)
+        toolbar_layout.setContentsMargins(0, 0, 0, 0)
+        run_label = QLabel(DATA_CENTER_RUN_LABEL, toolbar)
+        self._run_combo = QComboBox(toolbar)
+        self._run_combo.setMinimumWidth(280)
+        self._run_combo.currentIndexChanged.connect(self._on_run_changed)
+        toolbar_layout.addWidget(run_label)
+        toolbar_layout.addWidget(self._run_combo)
+        toolbar_layout.addSpacing(16)
+        self._cluster_results_button = QPushButton(CLUSTER_PAGE_RESULTS_BUTTON, card)
+        self._cluster_results_button.clicked.connect(
+            self.cluster_results_requested.emit,
+        )
+        assign_role(self._cluster_results_button, ROLE_PRIMARY)
+        assign_button_icon(
+            self._cluster_results_button, "view", token("pa-accent-text"),
+        )
+        toolbar_layout.addWidget(self._cluster_results_button)
+        toolbar_layout.addStretch()
+        self._refresh_button = QPushButton(DATA_CENTER_REFRESH_BUTTON, toolbar)
+        self._refresh_button.clicked.connect(self.refresh)
+        assign_role(self._refresh_button, ROLE_SECONDARY)
+        toolbar_layout.addWidget(self._refresh_button)
+        card_layout.addWidget(toolbar)
+
+        hint = QLabel(DATA_CENTER_SECTION_REVIEW_HINT, card)
+        hint.setWordWrap(True)
+        style_page_subtitle(hint)
+        card_layout.addWidget(hint)
         return card
 
     def _build_groups_view(self) -> QWidget:
@@ -406,10 +449,15 @@ class DataProcessingPage(QWidget):
 
     # ---- Public protocol (window wiring) ----
 
-    def refresh(self) -> None:
-        """Reload combos, generations and clusters while keeping selections."""
+    def refresh(self, preferred_generation_id: UUID | None = None) -> None:
+        """Reload combos, generations and clusters while keeping selections.
+
+        ``preferred_generation_id``（2.9.26）：聚类任务终态传入新代际 id——
+        存在时优先选中（新代际即时成为浏览目标）；普通手动刷新传缺省
+        ``None``，保留用户当前选择。
+        """
         try:
-            self._reload_runs()
+            self._reload_runs(preferred_generation_id)
             self._reload_clusters()
             self.refresh_clustering()
         except Exception as error:  # noqa: BLE001 - UI read boundary with retry
@@ -423,7 +471,7 @@ class DataProcessingPage(QWidget):
             self._error_state.action_button.setEnabled(not busy)
         self._render_cluster_availability()
 
-    # ---- Clustering card（迁移自人员页） ----
+    # ---- Clustering card（新建聚类区：仅决定新运行的输入） ----
 
     def refresh_clustering(self) -> None:
         """Reload the feature-run and roster selectors plus availability.
@@ -437,18 +485,65 @@ class DataProcessingPage(QWidget):
         self._render_cluster_availability()
 
     def selected_recognition_run_id(self) -> UUID | None:
-        """Return the recognition run id behind the feature-data selector."""
+        """Return the recognition run id behind the feature-data selector.
+
+        仅「新建聚类」区的输入口径——与结果浏览的代际选择无关。
+        """
         data = self._cluster_run_combo.currentData()
         return data if isinstance(data, UUID) else None
 
     def selected_roster_batch_id(self) -> UUID | None:
-        """Return the selected roster scope（人员名单口径）.
+        """Return the selected roster scope（新建聚类区的名单口径）.
 
-        「全部名单」返回 ``None``＝全库名单（建议生成回退全库口径）；
-        指定导入批次返回其 id（建议生成的人员轴收窄到该批次）。
+        「全部名单」返回 ``None``＝全库名单（新运行的建议生成回退全库口
+        径）；指定导入批次返回其 id。**只随新聚类命令进参数快照**，不覆
+        盖任何已有代际的快照。
         """
         data = self._roster_combo.currentData()
         return data if isinstance(data, UUID) else None
+
+    def selected_generation(self) -> FaceClusterRun | None:
+        """Return the full FaceClusterRun behind the generation selector.
+
+        2.9.26：浏览与复核区的上下文权威对象（``id``/``recognition_run_id``/
+        ``parameters`` 快照齐全）——终审工作台按它打开（识别运行锚点 +
+        初始代际 + 名单快照解析）。
+        """
+        selected = self._run_combo.currentData()
+        if not isinstance(selected, UUID):
+            return None
+        for run in self._generations:
+            if run.id == selected:
+                return run
+        return None
+
+    def selected_generation_roster_snapshot(self) -> RosterSnapshot:
+        """Resolve the selected generation's roster scope（四态表，绝不静默全库）.
+
+        字段存在且为 ``None``＝全部名单；有效批次＝该批次；缺失/不可解析/
+        批次已删＝REQUIRES_SELECTION（由终审对话框要求显式选择）。
+        """
+        generation = self.selected_generation()
+        parameters = generation.parameters if generation is not None else None
+        return resolve_roster_snapshot(parameters, self.roster_scope_options())
+
+    def roster_scope_options(self) -> tuple[tuple[UUID | None, str], ...]:
+        """Return the available roster scopes（(batch_id, 展示名) 元组序列）.
+
+        「全部名单」不在此列——由快照 ALL 态或覆盖选择器的显式项表达。
+        """
+        scopes: list[tuple[UUID | None, str]] = []
+        for summary in self._controller.list_roster_batches():
+            scopes.append((
+                summary.batch.id,
+                import_batch_entry_label(
+                    summary.batch.file_name,
+                    summary.batch.created_at,
+                    summary.batch.status,
+                    summary.person_count,
+                ),
+            ))
+        return tuple(scopes)
 
     def last_deletion_message(self) -> str:
         """Return the last successful run-record deletion message (window status)."""
@@ -505,17 +600,27 @@ class DataProcessingPage(QWidget):
         self._roster_combo.setCurrentIndex(restore)
 
     def _render_cluster_availability(self) -> None:
-        """Enable run on a selected feature run; results need a generation."""
+        """Enable run on a selected feature run; review needs a generation.
+
+        2.9.26 门控口径拆分：运行/删除记录＝新建聚类区（按特征数据选择）；
+        终审工作台＝浏览与复核区（按**当前选中聚类代际**，与新建聚类区的
+        选择无关）。忙碌门控两者共用（Owner 2026-11-23 交互审计语义不变）。
+        """
         run_id = self.selected_recognition_run_id()
-        has_results = self._controller.has_cluster_generations(run_id)
         self._cluster_run_button.setEnabled(not self._busy and run_id is not None)
-        # Owner 2026-11-23 交互审计：查看结果纳入忙碌门控——对话框内的
+        has_generation = self.selected_generation() is not None
+        # Owner 2026-11-23 交互审计：终审入口纳入忙碌门控——对话框内的
         # 「生成建议」是写入操作，忙时打开会绕过任务互斥（对话框保留只读
         # 查看路径的既有语义由协调器准入兜底）。
-        self._cluster_results_button.setEnabled(not self._busy and has_results)
+        self._cluster_results_button.setEnabled(not self._busy and has_generation)
         # 记录清理入口：无选中运行 / 服务未注入时禁用（不静默无响应）。
         self._delete_run_record_button.setEnabled(
             not self._busy and run_id is not None and self._delete_run_record is not None
+        )
+        label = self._selected_run_label()
+        self._delete_run_record_button.setToolTip(
+            DATA_CENTER_DELETE_RUN_TOOLTIP.format(label=label)
+            if run_id is not None else ""
         )
         self._cluster_hint.setText(
             "" if run_id is not None else CLUSTER_PAGE_NO_RUNS
@@ -549,29 +654,46 @@ class DataProcessingPage(QWidget):
 
     # ---- Internals: generation / cluster loading ----
 
-    def _reload_runs(self) -> None:
+    def _reload_runs(self, preferred_generation_id: UUID | None = None) -> None:
         """Reload generations, retaining the current id when it still exists.
 
-        Owner 2026-11-23 交互审计：恢复选择用**值扫描**而非 findData——
-        QVariant 对值相等但非同一实例的 UUID 匹配不可靠（SQLite 每次读取都
-        新建 UUID 实例，findData 返回 -1 → 代际选择被静默重置到最新）。特征
-        数据下拉与人员页各下拉同教训。
+        选择语义（2.9.26）：优先级＝任务终态新代际（``preferred_generation_
+        id``）> 仍存在的当前选择 > 最新可用代际（回退：当前代际被删除后绝
+       不停留在空选择）。Owner 2026-11-23 交互审计：恢复选择用**值扫描**
+        而非 findData——QVariant 对值相等但非同一实例的 UUID 匹配不可靠
+        （SQLite 每次读取都新建 UUID 实例，findData 返回 -1 → 代际选择被
+        静默重置）。特征数据下拉与人员页各下拉同教训。
+
+        完整 ``FaceClusterRun`` 对象保留在 ``self._generations``——
+        :meth:`selected_generation` 与名单快照解析的上下文权威来源。
         """
         selected = self._run_combo.currentData()
+        self._generations = list(self._controller.list_runs())
         self._run_combo.blockSignals(True)
         self._run_combo.clear()
-        runs = self._controller.list_runs()
-        if not runs:
+        if not self._generations:
             self._run_combo.addItem(DATA_CENTER_RUN_NONE, None)
-        for run in runs:
+        for run in self._generations:
             label = self._run_label(run)
             self._run_combo.addItem(label, run.id)
         self._run_combo.blockSignals(False)
-        if selected is not None:
+
+        def _index_of(target) -> int | None:
+            if target is None:
+                return None
             for index in range(self._run_combo.count()):
-                if self._run_combo.itemData(index) == selected:
-                    self._run_combo.setCurrentIndex(index)
-                    break
+                if self._run_combo.itemData(index) == target:
+                    return index
+            return None
+
+        target_index = _index_of(preferred_generation_id)
+        if target_index is None and selected is not None:
+            target_index = _index_of(selected)
+        if target_index is None and self._run_combo.count():
+            # 回退到最新可用代际（list_runs newest-first，首位即最新）。
+            target_index = 0
+        if target_index is not None:
+            self._run_combo.setCurrentIndex(target_index)
 
     @staticmethod
     def _run_label(run) -> str:
@@ -760,8 +882,9 @@ class DataProcessingPage(QWidget):
     # ---- Internals: toolbar ----
 
     def _on_run_changed(self, _index: int) -> None:
-        """Switch generations on combo change（无代际时保持空态）."""
+        """Switch generations on combo change（复核按钮随代际可用性联动）."""
         try:
             self._reload_clusters()
         except Exception as error:  # noqa: BLE001 - UI read boundary with retry
             self._show_error(error)
+        self._render_cluster_availability()

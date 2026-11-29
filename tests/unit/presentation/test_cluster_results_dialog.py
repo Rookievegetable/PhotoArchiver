@@ -137,6 +137,56 @@ class _Harness:
         return dialog
 
 
+def test_initial_cluster_run_id_selected_on_first_load(qtbot) -> None:
+    """2.9.26 验收 3：宿主传入的页面选中代际＝对话框首次打开时的选中项。"""
+    from datetime import datetime
+
+    harness = _Harness()
+    older = harness.add_generation(created_at=datetime(2026, 1, 1))
+    harness.add_generation(created_at=datetime(2026, 1, 2))
+    dialog = ClusterResultsDialog(
+        harness.service, harness.recognition_run.id,
+        initial_cluster_run_id=older.id,
+    )
+    qtbot.addWidget(dialog)
+
+    assert dialog._generation_combo.currentData() == older.id
+
+
+def test_initial_cluster_run_id_not_in_run_falls_back_to_newest(qtbot) -> None:
+    """2.9.26：初始代际不属于所传识别运行 → 记日志并安全回退最新代际。"""
+    harness = _Harness()
+    newest = harness.add_generation()
+    dialog = ClusterResultsDialog(
+        harness.service, harness.recognition_run.id,
+        initial_cluster_run_id=uuid4(),
+    )
+    qtbot.addWidget(dialog)
+
+    assert dialog._generation_combo.currentData() == newest.id
+
+
+def test_refresh_after_initial_keeps_user_selection(qtbot) -> None:
+    """2.9.26：初始代际一次性消费——用户切换后刷新保留当前选择，绝不强制
+    跳回初始代际。"""
+    from datetime import datetime
+
+    harness = _Harness()
+    older = harness.add_generation(created_at=datetime(2026, 1, 1))
+    newest = harness.add_generation(created_at=datetime(2026, 1, 2))
+    dialog = ClusterResultsDialog(
+        harness.service, harness.recognition_run.id,
+        initial_cluster_run_id=older.id,
+    )
+    qtbot.addWidget(dialog)
+    assert dialog._generation_combo.currentData() == older.id
+
+    dialog._generation_combo.setCurrentIndex(0)  # 用户切到最新
+    dialog.refresh()
+
+    assert dialog._generation_combo.currentData() == newest.id
+
+
 def test_generation_combo_lists_runs_and_summary_shows_counts(qtbot) -> None:
     harness = _Harness()
     harness.add_generation()

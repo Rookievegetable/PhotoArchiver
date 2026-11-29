@@ -359,16 +359,17 @@ PHOTO_DETAIL_VIEW_FULL = "查看大图"
 PHOTO_DETAIL_HD_LOADING = "正在加载高清预览..."
 PHOTO_DETAIL_HD_FAILED = "高清预览加载失败，已保留缩略图"
 
-# ---- 数据处理中心（2026-11-03，替代原审核中心页） ----
-# Owner 裁决：审核队列整体移除（批量确认已覆盖），本页承载已终审簇的
-# 树形文件夹展示与按簇导出（照片复制不移动、重名跳过、所见即所得）。
-DATA_CENTER_TITLE = "数据处理中心"
+# ---- 识别与复核（2.9.26：页面标题与导航统一；原"数据处理中心"） ----
+# 2.9.26（Owner：批次与代际上下文整理）：页面分「新建聚类」与「浏览与复核
+# 结果」两区——特征数据/人员名单只决定新运行输入，聚类代际驱动结果浏览
+# 与终审工作台（终审口径以代际名单快照为准）。
+DATA_CENTER_TITLE = "识别与复核"
 # Owner 2026-11-22（迁移主线·阶段 3）：浏览口径升级为当前代际全部簇。
 DATA_CENTER_SUBTITLE = "共 {cluster_count} 个簇 · {photo_count} 张照片"
 DATA_CENTER_RUN_LABEL = "聚类代际"
 DATA_CENTER_RUN_NONE = "（暂无聚类代际）"
 DATA_CENTER_REFRESH_BUTTON = "刷新"
-DATA_CENTER_ERROR_TITLE = "数据处理中心暂时无法读取"
+DATA_CENTER_ERROR_TITLE = "识别与复核页暂时无法读取"
 DATA_CENTER_ERROR_DETAIL = "读取聚类数据时出现问题，请重试。详细信息：{detail}"
 DATA_CENTER_RETRY_BUTTON = "重试"
 # Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：聚类卡迁入本页——空态
@@ -376,12 +377,15 @@ DATA_CENTER_RETRY_BUTTON = "重试"
 # Owner 2026-11-23 交互审计：浏览口径已升级为全部簇，文案同步。
 DATA_CENTER_EMPTY_TITLE = "暂无可展示的簇"
 DATA_CENTER_EMPTY_DETAIL = (
-    "选择上方特征数据并点击「运行人脸聚类」开始；聚类完成后这里展示全部簇及其"
-    "指派状态（含未终审簇），可在「查看聚类结果」中完成配对终审，通过的簇可在"
-    "「数据工具 · 导出数据」导出。"
+    "在「新建聚类」区选择特征数据并点击「运行人脸聚类」开始；聚类完成后这里展示"
+    "该代全部簇及其指派状态（含未终审簇），可在「浏览与复核结果」区打开该代际的"
+    "终审工作台完成配对终审，通过的簇可在「数据工具 · 导出数据」导出。"
 )
-# 人员名单下拉（阶段 2：聚类界面支持选择名单口径——全部名单或指定导入批次）。
-DATA_CENTER_ROSTER_LABEL = "人员名单"
+# 人员名单下拉（阶段 2：聚类界面支持选择名单口径——全部名单或指定导入批次；
+# 2.9.26 更名「人员名单范围」：仅决定新运行的名单口径）。
+DATA_CENTER_ROSTER_LABEL = "人员名单范围"
+# 2.9.26：记录删除入口须明确显示目标识别批次（按钮 tooltip 动态携带标签）。
+DATA_CENTER_DELETE_RUN_TOOLTIP = "删除当前特征数据（{label}）的识别运行记录及其聚类代际残留；执行前弹窗确认。"
 DATA_CENTER_ROSTER_ALL = "全部名单"
 # 两级浏览（Owner 2026-11-04：先分组后照片；点缩略图看高清）。
 DATA_CENTER_CLUSTER_NAME = "簇{ordinal:02d} {person}"
@@ -411,7 +415,7 @@ CLUSTER_EXPORT_TARGET_PLACEHOLDER = "请选择用于存放人员照片文件夹�
 CLUSTER_EXPORT_SELECT_TITLE = "选择聚类数据导出目录"
 CLUSTER_EXPORT_SUMMARY = "已选中 {clusters} 个终审簇 · {photos} 张照片。"
 CLUSTER_EXPORT_EMPTY = "该代际暂无人工终审通过的簇。"
-CLUSTER_EXPORT_NO_RUNS = "尚无聚类代际；请先在「数据处理中心」完成聚类。"
+CLUSTER_EXPORT_NO_RUNS = "尚无聚类代际；请先在「识别与复核」完成聚类。"
 CLUSTER_EXPORT_LOAD_FAILED = "读取聚类代际失败：{detail}"
 CLUSTER_EXPORT_NO_PATH_TITLE = "未选择导出目录"
 CLUSTER_EXPORT_NO_PATH_MESSAGE = "请选择导出目标文件夹。"
@@ -564,23 +568,40 @@ WORKSPACE_FEATURES_READY = (
     "特征数据完整；如需重新识别请使用「数据工具 · 重新分析全部照片」。"
 )
 
-# ---- 人脸聚类入口与结果（D-4） ----
+# ---- 人脸聚类入口与结果（D-4；2.9.26 页面分区与上下文文案） ----
 REFUSAL_CLUSTER_IN_FLIGHT = "已有人脸聚类任务正在进行。"
 CLUSTER_UNAVAILABLE = "人脸聚类不可用。"
-CLUSTER_PAGE_GROUP = "人脸聚类"
-CLUSTER_PAGE_RUN_LABEL = "特征数据"
+# 2.9.26 分区标题与三范围说明（新建聚类区 vs 浏览与复核区）。
+DATA_CENTER_SECTION_NEW = "新建聚类"
+DATA_CENTER_SECTION_NEW_HINT = (
+    "下方的特征数据与人员名单范围只决定**新运行**的输入：聚类按所选识别批次的"
+    "特征、按所选名单口径生成配对建议（口径随代际写入快照），不影响已有代际。"
+)
+DATA_CENTER_SECTION_REVIEW = "浏览与复核结果"
+DATA_CENTER_SECTION_REVIEW_HINT = (
+    "聚类代际决定这里展示哪一代的簇与照片；「打开该代际终审工作台」按当前选中的"
+    "代际打开，终审使用的名单范围以该代际的快照为准。"
+)
+CLUSTER_PAGE_GROUP = "新建聚类"
+CLUSTER_PAGE_RUN_LABEL = "特征数据（识别批次）"
 CLUSTER_PAGE_RUN_BUTTON = "运行人脸聚类"
-CLUSTER_PAGE_RESULTS_BUTTON = "查看聚类结果"
+CLUSTER_PAGE_RESULTS_BUTTON = "打开该代际终审工作台"
 # Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：提示语随功能迁移改写——
 # 聚类用所选特征数据 + 所选人员名单口径生成配对建议；正式归属仍需人工终审。
-CLUSTER_PAGE_HINT = (
-    "聚类只使用上方选定的特征数据（照片批次）的特征，只读已有检测数据，不重新"
-    "识别；运行完成后按上方选定的人员名单（全部名单或指定导入批次）与照片批次"
-    "生成配对建议——正式归属须经人工终审确认。重新运行会生成新的聚类代际，"
-    "历史结果保留。"
-)
+# 2.9.26：提示移入「新建聚类」分区说明（DATA_CENTER_SECTION_NEW_HINT）。
+CLUSTER_PAGE_HINT = DATA_CENTER_SECTION_NEW_HINT
 CLUSTER_PAGE_RUN_ENTRY = "{created_at} · {status} · {faces} 张脸"
 CLUSTER_PAGE_NO_RUNS = "尚无特征数据；请先扫描文件夹（扫描时自动提取特征）。"
+CLUSTER_PAGE_NO_GENERATION = "尚无聚类代际；请先运行人脸聚类。"
+# 2.9.26 代际名单范围快照（终审口径以代际快照为准，绝不静默回落全部名单）。
+CLUSTER_REVIEW_SCOPE_LOCKED_ALL = "名单范围：全部名单（本代际快照）"
+CLUSTER_REVIEW_SCOPE_LOCKED_BATCH = "名单范围：{label}（本代际快照）"
+CLUSTER_REVIEW_SCOPE_OVERRIDE_LABEL = "名单范围（需显式选择）："
+CLUSTER_REVIEW_SCOPE_OVERRIDE_PLACEHOLDER = "—— 请选择名单范围 ——"
+CLUSTER_REVIEW_SCOPE_MISSING = "该代际缺少名单范围快照（旧代际生成），无法确认当时的名单口径。"
+CLUSTER_REVIEW_SCOPE_INVALID = "该代际的名单范围快照无法解析（{value}）。"
+CLUSTER_REVIEW_SCOPE_BATCH_GONE = "该代际快照引用的名单批次已不存在。"
+CLUSTER_REVIEW_SCOPE_REQUIRE_SUFFIX = "生成建议前请显式选择名单范围（选择「全部名单」亦为显式选择）。"
 CLUSTER_RESULTS_TITLE = "人脸聚类结果"
 CLUSTER_RESULTS_GENERATION_LABEL = "聚类代际"
 CLUSTER_RESULTS_GENERATION_ENTRY = "{created_at} · {status} · {clusters} 簇 / {members} 张脸"
@@ -898,7 +919,7 @@ SCAN_ANALYZE_CANCELLED_NOTE = "特征提取已在取消请求后跳过。"
 
 WORKSPACE_ROOT_UNAVAILABLE = "归档根目录未配置或不可用；请前往「设置」选择可写目录。"
 # Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：终审动作所在页改为数据处理中心。
-WORKSPACE_ARCHIVE_EMPTY = "暂无可归档照片；请在「数据处理中心」完成配对终审。已归档照片不会重复归档。"
+WORKSPACE_ARCHIVE_EMPTY = "暂无可归档照片；请在「识别与复核」完成配对终审。已归档照片不会重复归档。"
 # Owner 2026-11-23 交互审计：无待终审且无可归档时不再给「完成终审」空指引。
 WORKSPACE_NOTHING_PENDING = "当前没有待处理任务。"
 WORKSPACE_ARCHIVE_READY = "有 {count} 张照片可归档；选中照片时仅归档选区。"

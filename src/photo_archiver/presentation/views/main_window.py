@@ -1447,7 +1447,9 @@ class MainWindow(QMainWindow):
         else:
             self._on_task_cancelled(event)
 
-    def _refresh_task_results(self, task_name: str) -> None:
+    def _refresh_task_results(
+        self, task_name: str, preferred_generation_id: UUID | None = None,
+    ) -> None:
         # Failed/cancelled tasks may already have persisted a partial batch.
         try:
             if task_name in ("import_people", "import_confirm"):
@@ -1468,7 +1470,11 @@ class MainWindow(QMainWindow):
             if task_name == "face_clustering":
                 # 2.9.16：聚类终态改变簇集合——数据处理中心重读（含特征数据
                 # 下拉与代际/簇，refresh 内已覆盖；与 98ddc46 同教训）。
-                self._data_processing_page.refresh()
+                # 2.9.26：任务结果携带新代际 id 时优先选中（新代际即时成为
+                # 浏览目标）；手动刷新/失败/取消路径不传＝保留当前选择。
+                self._data_processing_page.refresh(
+                    preferred_generation_id=preferred_generation_id,
+                )
                 self._people_admin_page.refresh_match_state()
             self._refresh_workspace_state()
         except Exception:  # noqa: BLE001 - terminal feedback must survive read failures
@@ -1487,16 +1493,19 @@ class MainWindow(QMainWindow):
         self._progress.setValue(_PROGRESS_RESOLUTION)
         self._status_label.setText(STATUS_TASK_COMPLETED.format(label=task_label(event.task_name)))
         self._append_match_summary(event)
+        preferred_generation_id: UUID | None = None
         if event.task_name == "face_clustering" and isinstance(event.result, FaceClusterRun):
             # 任务书阶段 B（D3=A3）：建议生成在页面刷新前完成——刷新即含建议。
             self._auto_suggest_after_clustering(event.result)
+            # 2.9.26：任务结果可取得新代际 id——刷新后优先选中新创建的代际。
+            preferred_generation_id = event.result.id
         if event.task_name == "export_clusters" and isinstance(
             event.result, FolderExportResult,
         ):
             # 簇导出终态——窗口弹摘要（Owner 2026-11-22：导出职责并入数据
             # 工具，摘要呈现随迁至窗口层）。
             self._show_export_summary(event.result)
-        self._refresh_task_results(event.task_name)
+        self._refresh_task_results(event.task_name, preferred_generation_id)
 
     def _show_export_summary(self, result: FolderExportResult) -> None:
         """Report one finished cluster export with an honest result severity."""
@@ -2324,27 +2333,30 @@ class MainWindow(QMainWindow):
         self._connect_task_signals(runnable, self._cluster_controller.connect_signals)
 
     def _on_cluster_results_clicked(self) -> None:
-        """Open the read-only cluster results dialog for the selected run.
+        """Open the review workbench for the page's selected cluster generation.
+
+        2.9.26（识别与复核上下文整理）：复核上下文＝浏览与复核区**当前选中
+        的聚类代际**（完整 ``FaceClusterRun``）——对话框锚定该代际的识别运
+        行、首次打开即选中该代际；建议生成的名单口径以该代际的参数快照为
+        准（缺失/无效/批次已删时对话框内要求显式选择）。「新建聚类」区的
+        特征数据/人员名单选择只决定新运行，不再影响终审口径。
 
         Owner 2026-10-31「已有批量终审在执行」全链根因修复：本入口不再
         ``@_exclusive`` 占位——模态对话框存活期间该预留永不释放，对话框内
         的确认/批量通过准入会被它全部拒绝（日志实证 held by '人脸聚类结果'）。
         对话框自身经协调器准入批量终审（refuse 语义保留）；模态期间用户本就
         无法触达其他窗口动作，此占位纯冗余。
-
-        Owner 2026-11-22（迁移主线·阶段 2）：特征数据与人员名单口径读自
-        数据处理中心聚类卡（原＝人员页批次筛选，入口已迁）。
         """
-        run_id = self._data_processing_page.selected_recognition_run_id()
-        if run_id is None:
-            self._status_label.setText(text.CLUSTER_PAGE_NO_RUNS)
+        generation = self._data_processing_page.selected_generation()
+        if generation is None:
+            self._status_label.setText(text.CLUSTER_PAGE_NO_GENERATION)
             return
         # 界面优化 §5：配对功能整合进聚类结果界面（独立工作台入口已移除）。
         # Owner 2026-10-31 卡顿修复·A：注入协调器+执行器——批量确认/批量通过
         # 走后台任务管线（进度/取消/忙碌准入），对话框关独立使用仍同步回退。
         ClusterResultsDialog(
             self._context.services.cluster_results,
-            run_id,
+            generation.recognition_run_id,
             parent=self,
             thumbnail_source=self._photo_list_controller,
             suggest_service=self._context.services.suggest_pairings,
@@ -2353,8 +2365,10 @@ class MainWindow(QMainWindow):
             list_persons=self._context.services.list_persons,
             task_coordinator=self._task_coordinator,
             task_executor=self._pairing_batch_executor,
-            # 名单口径＝数据中心聚类卡当前所选（全部名单＝None，回退全库）。
-            source_batch_id=self._data_processing_page.selected_roster_batch_id(),
+            # 2.9.26：初始代际＝页面选中代际；名单口径＝按代际参数快照解析
+            #（roster_scope_options 供快照存在性校验与显式覆盖选择）。
+            initial_cluster_run_id=generation.id,
+            roster_scope_options=self._data_processing_page.roster_scope_options(),
         ).exec()
         # Owner 2026-11-23 交互审计：对话框内的终审/生成建议已落库——返回后
         # 必须重读两处展示：数据中心卡片（指派状态/人名）与人员页匹配标记/

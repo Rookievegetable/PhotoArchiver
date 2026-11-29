@@ -278,7 +278,8 @@ def test_cluster_progress_streams_and_cancel_forwards(qtbot, tmp_path, monkeypat
 
 def test_results_button_opens_readonly_dialog(qtbot, tmp_path, monkeypatch) -> None:
     window = _make_window(qtbot, tmp_path, monkeypatch)
-    # 结果按钮仅在已有聚类代际时可用（页面空态语义）。
+    # 结果按钮仅在已有聚类代际时可用（页面空态语义）——2.9.26：门控口径
+    # ＝浏览区选中代际（refresh 重建代际列表，非 refresh_clustering）。
     from photo_archiver.domain import FaceClusterRun as _Run
 
     run_id = window._data_processing_page.selected_recognition_run_id()
@@ -286,7 +287,7 @@ def test_results_button_opens_readonly_dialog(qtbot, tmp_path, monkeypatch) -> N
     window._context.repositories.face_clusters.add_cluster_run(cluster_run)
     cluster_run.start()
     cluster_run.complete(1, 2, 0)
-    window._data_processing_page.refresh_clustering()
+    window._data_processing_page.refresh()
     assert window._data_processing_page._cluster_results_button.isEnabled()
 
     opened: list[int] = []
@@ -298,6 +299,54 @@ def test_results_button_opens_readonly_dialog(qtbot, tmp_path, monkeypatch) -> N
     window._data_processing_page._cluster_results_button.click()
 
     assert opened == [1]
+
+
+def test_review_entry_uses_selected_generation_context(qtbot, tmp_path, monkeypatch) -> None:
+    """验收 3：页面选中的代际＝终审对话框的识别运行锚点＋初始代际（上下文
+    一致——不再读「新建聚类」区的特征数据选择）。"""
+    window = _make_window(qtbot, tmp_path, monkeypatch)
+    from photo_archiver.domain import RecognitionRun
+
+    # 两个真实识别运行锚点（SQLite run_photos FK 约束——代际必须挂真实运行）。
+    run_a_anchor = RecognitionRun(parameters={})
+    run_b_anchor = RecognitionRun(parameters={})
+    window._context.repositories.recognition_runs.add_run(run_a_anchor)
+    window._context.repositories.recognition_runs.add_run(run_b_anchor)
+    run_a = FaceClusterRun(
+        recognition_run_id=run_a_anchor.id, algorithm_version="v1",
+    )  # 最新代际属于运行 A
+    window._context.repositories.face_clusters.add_cluster_run(run_a)
+    run_a.start()
+    run_a.complete(2, 2, 0)
+    run_b = FaceClusterRun(recognition_run_id=run_b_anchor.id, algorithm_version="v1")
+    window._context.repositories.face_clusters.add_cluster_run(run_b)
+    run_b.start()
+    run_b.complete(1, 1, 0)
+    window._data_processing_page.refresh()
+
+    page = window._data_processing_page
+    older_index = next(
+        index for index in range(page._run_combo.count())
+        if page._run_combo.itemData(index) == run_b.id
+    )
+    page._run_combo.setCurrentIndex(older_index)
+    assert page.selected_generation() is not None
+    assert page.selected_generation().recognition_run_id == run_b_anchor.id
+
+    captured: list[dict] = []
+    monkeypatch.setattr(
+        module, "ClusterResultsDialog",
+        lambda *args, **kwargs: captured.append(
+            {"run_id": args[1] if len(args) > 1 else kwargs.get("recognition_run_id"),
+             **kwargs},
+        ) or Mock(exec=Mock(return_value=0)),
+    )
+    page._cluster_results_button.click()
+
+    assert len(captured) == 1
+    assert captured[0]["run_id"] == run_b_anchor.id  # 对话框所属识别运行＝选中代际的锚点
+    assert captured[0]["initial_cluster_run_id"] == run_b.id  # 初始代际＝选中代际
+    assert captured[0]["roster_scope_options"] is not None  # 名单快照解析选项随行
 
 
 def test_pairing_workbench_entry_is_removed(qtbot, tmp_path, monkeypatch) -> None:

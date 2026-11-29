@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID
 
@@ -74,9 +75,12 @@ from photo_archiver.workers.qt_executor import QtWorkerExecutor, QtWorkerRunnabl
 from photo_archiver.application.services.calibration_annotation_service import (
     CalibrationAnnotationService,
 )
-from photo_archiver.domain import ClusterPersonAssignment
+from photo_archiver.domain import ClusterPersonAssignment, FaceClusterRun
 from photo_archiver.domain.entities.cluster_assignment import HUMAN_ACTOR
 from photo_archiver.presentation import ui_text as text
+from photo_archiver.presentation.roster_snapshot import (
+    RosterSnapshot, RosterSnapshotState, resolve_roster_snapshot,
+)
 from photo_archiver.presentation.views.calibration_annotation_panel import (
     CalibrationAnnotationPanel,
 )
@@ -129,6 +133,10 @@ _TINT_TOKEN_BY_STATUS = {
     "rejected": "pa-alert-fg",
     "unassigned": "pa-text-secondary",
 }
+
+# 2.9.26 覆盖选择器的「未选择」哨兵：None 已被「全部名单」（显式选择）占
+# 用——QVariant 按 identity 包装对象，同哨兵对象可安全往返比较。
+_SCOPE_UNSET = object()
 
 
 class _StatusTintDelegate(QStyledItemDelegate):
@@ -193,6 +201,8 @@ class ClusterResultsDialog(QDialog):
         task_coordinator: TaskCoordinator | None = None,
         task_executor: QtWorkerExecutor | None = None,
         source_batch_id: "UUID | None" = None,
+        initial_cluster_run_id: "UUID | None" = None,
+        roster_scope_options: "Sequence[tuple[UUID | None, str]] | None" = None,
     ) -> None:
         """Build the dialog; ``thumbnail_source`` is the shared async loader.
 
@@ -204,6 +214,18 @@ class ClusterResultsDialog(QDialog):
 
         界面优化 §5：注入 ``suggest_service`` + ``workbench_service``（+
         ``ignore_service``/``list_persons``）后启用配对整合模式。
+
+        2.9.26（识别与复核上下文整理）新增可选参数（向后兼容，缺省 None＝
+        旧协议零变化）：
+
+        - ``initial_cluster_run_id``：宿主按页面选中代际传入——首次加载代
+          际列表时优先选中它（不属于该识别运行时记日志并安全回退默认行
+          为）；后续刷新保留用户当前选择（一次性消费，不强制跳回）。
+        - ``roster_scope_options``：可用名单批次 ``(batch_id, 展示名)``——
+          传入后建议生成的名单口径以**当前代际的参数快照**为准（按
+          :mod:`presentation.roster_snapshot` 四态解析：快照 ALL/BATCH 锁
+          定说明；缺失/无效/批次已删 → 显式覆盖选择器 + 「生成建议」门
+          控）。``None``（缺省）＝旧协议：``source_batch_id`` 单一口径。
         """
         super().__init__(parent)
         self.setWindowTitle(text.CLUSTER_RESULTS_TITLE)
@@ -222,8 +244,16 @@ class ClusterResultsDialog(QDialog):
         self._workbench_service = workbench_service
         self._ignore_service = ignore_service
         self._list_persons = list_persons
-        # 追加轮 28：建议生成的人员批次范围（None＝全库名单）。
+        # 追加轮 28：建议生成的人员批次范围（None＝全库名单）。2.9.26：仅
+        # 在未传入 roster_scope_options 时作为单一口径（旧协议兼容）。
         self._source_batch_id = source_batch_id
+        # 2.9.26 代际与名单上下文：初始代际一次性消费；代际参数对象缓存
+        # （每代际的名单快照解析权威）；名单批次选项（None＝旧协议）。
+        self._initial_cluster_run_id = initial_cluster_run_id
+        self._generation_runs: dict[UUID, FaceClusterRun] = {}
+        self._roster_scope_options = (
+            tuple(roster_scope_options) if roster_scope_options is not None else None
+        )
         self._pairing_active = suggest_service is not None and workbench_service is not None
         # 批量终审共享快照（Owner 2026-10-31 加速）：成员/观测/忽略名单在
         # 对话框生命周期内不变——本批一次加载、单次确认与批量全程复用；
@@ -291,6 +321,32 @@ class ClusterResultsDialog(QDialog):
             generation_row.addWidget(self._generate_button)
         generation_row.addStretch()
         layout.addLayout(generation_row)
+
+        # 2.9.26 名单范围行（仅配对模式）：有效快照＝只读来源说明（ALL/BATCH
+        # 锁定）；快照缺失/无效/批次已删＝显式覆盖选择器 + 门控提示——查看
+        # 结果不受解析失败影响，仅建议生成被门控。
+        if self._pairing_active and self._roster_scope_options is not None:
+            scope_row = QHBoxLayout()
+            self._scope_label = QLabel(self)
+            self._scope_label.setWordWrap(True)
+            scope_row.addWidget(self._scope_label, 1)
+            self._scope_override_label = QLabel(
+                text.CLUSTER_REVIEW_SCOPE_OVERRIDE_LABEL, self,
+            )
+            self._scope_override_label.setVisible(False)
+            scope_row.addWidget(self._scope_override_label)
+            self._scope_combo = QComboBox(self)
+            self._scope_combo.setMinimumWidth(220)
+            self._scope_combo.setVisible(False)
+            self._scope_combo.currentIndexChanged.connect(
+                self._on_scope_override_changed,
+            )
+            scope_row.addWidget(self._scope_combo)
+            layout.addLayout(scope_row)
+            self._scope_hint = QLabel(self)
+            self._scope_hint.setWordWrap(True)
+            self._scope_hint.setVisible(False)
+            layout.addWidget(self._scope_hint)
 
         # M2/M20（参考图基线）：摘要行（计数）＋run 状态徽章（severity 映射
         # 见 _RUN_STATUS_SEVERITY；文字承载状态，不可点击 DEC-08=A）。
@@ -460,7 +516,13 @@ class ClusterResultsDialog(QDialog):
     # ── Data + rendering ────────────────────────────────────────────────
 
     def refresh(self) -> None:
-        """Reload the generation list, keeping the current generation selected."""
+        """Reload the generation list, keeping the current generation selected.
+
+        2.9.26 首次加载优先 ``initial_cluster_run_id``（宿主传入的页面选中
+        代际）；一次性消费——后续刷新只保留用户当前选择，绝不强制跳回初
+        始代际。指定代际不属于本识别运行时记日志并安全回退默认行为（最新
+        代际）。代际参数对象随刷新缓存（名单快照按代际解析）。
+        """
         # P6：代际列表/簇列表即将重载，旧快照（_detail_photos）随之失效——
         # 先关闭已打开的详图，消除导航打到过期照片的失步路径。
         self._close_detail()
@@ -469,7 +531,12 @@ class ClusterResultsDialog(QDialog):
         )
         self._render_person_combo()
         selected = self._generation_combo.currentData()
+        preferred = self._initial_cluster_run_id
+        self._initial_cluster_run_id = None  # 一次性消费
         runs = self._results_service.list_cluster_runs(self._recognition_run_id)
+        self._generation_runs = {
+            run.id: run for run in runs if run.id is not None
+        }
         self._generation_combo.blockSignals(True)
         self._generation_combo.clear()
         for index, run in enumerate(runs):
@@ -484,16 +551,25 @@ class ClusterResultsDialog(QDialog):
                 #（单代际同样标注）；纯显示后缀，零业务语义。
                 label += text.CLUSTER_RESULTS_GENERATION_LATEST_MARK
             self._generation_combo.addItem(label, run.id)
-        if selected is not None:
+        restore_target = selected if selected is not None else preferred
+        if restore_target is not None:
             # findData 对值相等但非同一实例的 UUID 不可靠（QVariant 比较），
             # 代际保持用值扫描。
             for index in range(self._generation_combo.count()):
-                if self._generation_combo.itemData(index) == selected:
+                if self._generation_combo.itemData(index) == restore_target:
                     self._generation_combo.setCurrentIndex(index)
                     break
+            else:
+                if restore_target is preferred and preferred is not None:
+                    logger.warning(
+                        "Initial cluster run {} not in recognition run {} — "
+                        "falling back to the newest generation",
+                        preferred, self._recognition_run_id,
+                    )
         if self._generation_combo.currentIndex() < 0 and self._generation_combo.count():
             self._generation_combo.setCurrentIndex(0)
         self._generation_combo.blockSignals(False)
+        self._render_roster_scope()
         self._update_generate_button_state()
         if not runs:
             self._current = None
@@ -525,6 +601,100 @@ class ClusterResultsDialog(QDialog):
         # 配对状态门控），不再仅按名单非空直接置位。
         self._refresh_confirm_button_state()
 
+    # ── 2.9.26 代际名单范围快照（建议口径的权威） ────────────────────────
+
+    def _roster_snapshot_for_current_generation(self) -> RosterSnapshot | None:
+        """按当前代际参数解析名单范围（未传 roster_scope_options＝旧协议 None）."""
+        if self._roster_scope_options is None:
+            return None
+        run = self._generation_runs.get(self._generation_combo.currentData())
+        parameters = run.parameters if run is not None else None
+        return resolve_roster_snapshot(parameters, self._roster_scope_options)
+
+    def _render_roster_scope(self) -> None:
+        """Render the roster-scope row for the selected generation.
+
+        ALL/BATCH＝只读来源说明（终审口径锁定为该代际快照）；REQUIRES＝
+        显式覆盖选择器 + 门控提示（「生成建议」禁用直到用户显式选择有效
+        范围——选择「全部名单」也是一次显式选择）。
+        """
+        if not self._pairing_active or self._roster_scope_options is None:
+            return  # 旧协议：无快照行（source_batch_id 单一口径）
+        snapshot = self._roster_snapshot_for_current_generation()
+        if snapshot is None:  # pragma: no cover - options 非 None 时恒非 None
+            return
+        if snapshot.state is RosterSnapshotState.ALL:
+            self._scope_label.setText(text.CLUSTER_REVIEW_SCOPE_LOCKED_ALL)
+            self._scope_override_label.setVisible(False)
+            self._scope_combo.setVisible(False)
+            self._scope_hint.setVisible(False)
+        elif snapshot.state is RosterSnapshotState.BATCH:
+            self._scope_label.setText(
+                text.CLUSTER_REVIEW_SCOPE_LOCKED_BATCH.format(
+                    label=snapshot.batch_label,
+                ),
+            )
+            self._scope_override_label.setVisible(False)
+            self._scope_combo.setVisible(False)
+            self._scope_hint.setVisible(False)
+        else:
+            self._scope_label.setText(snapshot.hint)
+            self._scope_override_label.setVisible(True)
+            self._scope_combo.setVisible(True)
+            self._scope_hint.setText(
+                text.CLUSTER_REVIEW_SCOPE_MISSING if not snapshot.hint
+                else f"{snapshot.hint}{text.CLUSTER_REVIEW_SCOPE_REQUIRE_SUFFIX}"
+            )
+            self._scope_hint.setVisible(True)
+            self._refill_scope_override()
+
+    def _refill_scope_override(self) -> None:
+        """Refill the explicit-scope combo（占位项 + 全部名单 + 各批次）."""
+        previous = self._scope_combo.currentData()
+        self._scope_combo.blockSignals(True)
+        try:
+            self._scope_combo.clear()
+            self._scope_combo.addItem(
+                text.CLUSTER_REVIEW_SCOPE_OVERRIDE_PLACEHOLDER, _SCOPE_UNSET,
+            )
+            self._scope_combo.addItem(text.DATA_CENTER_ROSTER_ALL, None)
+            for batch_id, label in self._roster_scope_options or ():
+                self._scope_combo.addItem(label, batch_id)
+        finally:
+            self._scope_combo.blockSignals(False)
+        if previous is not None:
+            # 值扫描恢复（QVariant identity 陷阱：UUID 值等价非同实例）。
+            for index in range(self._scope_combo.count()):
+                if self._scope_combo.itemData(index) == previous:
+                    self._scope_combo.setCurrentIndex(index)
+                    break
+
+    def _on_scope_override_changed(self, _index: int) -> None:
+        """Explicit scope picked → generate-button gating refresh."""
+        self._update_generate_button_state()
+
+    def _resolved_source_batch_id(self) -> UUID | None:
+        """Resolve the suggestion roster scope for the current generation.
+
+        契约：快照 ALL＝None（全部名单）、BATCH＝快照批次、REQUIRES＝用户
+        显式覆盖选择（占位未选时 None——调用方须先经 ``_roster_scope_
+        resolved`` 门控）；旧协议（未传选项）＝``source_batch_id``。
+        """
+        snapshot = self._roster_snapshot_for_current_generation()
+        if snapshot is None:
+            return getattr(self, "_source_batch_id", None)
+        if snapshot.state is RosterSnapshotState.REQUIRES_SELECTION:
+            data = self._scope_combo.currentData()
+            return None if data is _SCOPE_UNSET else data
+        return snapshot.batch_id
+
+    def _roster_scope_resolved(self) -> bool:
+        """Whether suggestion generation may proceed scope-wise（REQUIRES 门控）."""
+        snapshot = self._roster_snapshot_for_current_generation()
+        if snapshot is None or snapshot.state is not RosterSnapshotState.REQUIRES_SELECTION:
+            return True
+        return self._scope_combo.currentData() is not _SCOPE_UNSET
+
     def _assignments_by_cluster(self) -> dict[UUID, ClusterPersonAssignment]:
         """当前有效指派（suggested/auto_confirmed/confirmed）按 cluster 索引。"""
         cluster_run_id = self._generation_combo.currentData()
@@ -549,6 +719,8 @@ class ClusterResultsDialog(QDialog):
         # 重载；消除 _detail_photos/_detail_index 与新代际的失步。
         self._invalidate_batch_context()
         self._close_detail()
+        # 2.9.26：切换代际 = 名单快照口径随代际重解析（scope 行/门控联动）。
+        self._render_roster_scope()
         self._update_generate_button_state()
         cluster_run_id = self._generation_combo.currentData()
         if cluster_run_id is None:
@@ -812,23 +984,29 @@ class ClusterResultsDialog(QDialog):
     # ── 生成建议 ─────────────────────────────────────────────────────────
 
     def _update_generate_button_state(self) -> None:
-        """生成建议按钮：存在可操作代际**且名单非空**时才启用.
+        """生成建议按钮：存在可操作代际**且名单口径已解析且名单非空**时才启用.
 
         Owner 2026-11-23 交互审计：此前仅看代际——空名单（含批次口径下无
         成员）时按钮仍可点，点击后才被拦截；现前置禁用（名单口径与建议
-        服务一致：source_batch_id 非空时按该批次成员计）。
+        服务一致：source_batch_id 非空时按该批次成员计）。2.9.26：快照缺
+        失/无效/批次已删的代际须先显式选择名单范围（占位未选＝禁用）。
         """
         button = getattr(self, "_generate_button", None)
         if button is None:
             return
         button.setEnabled(
             self._generation_combo.currentData() is not None
+            and self._roster_scope_resolved()
             and bool(self._effective_roster())
         )
 
     def _effective_roster(self) -> list:
-        """名单口径（与建议服务一致）：批次非空时只计该批次成员。"""
-        batch_id = getattr(self, "_source_batch_id", None)
+        """名单口径（与建议服务一致）：批次非空时只计该批次成员.
+
+        2.9.26：口径来源＝当前代际快照解析（或旧协议 source_batch_id）——
+        与「新建聚类」区的当前名单选择完全解耦。
+        """
+        batch_id = self._resolved_source_batch_id()
         if batch_id is None:
             return list(self._persons)
         return [
@@ -864,7 +1042,7 @@ class ClusterResultsDialog(QDialog):
             summary = self._suggest_service.execute(
                 StartSuggestPairingsCommand(
                     cluster_run_id,
-                    source_batch_id=getattr(self, "_source_batch_id", None),
+                    source_batch_id=self._resolved_source_batch_id(),
                 ),
             )
         finally:

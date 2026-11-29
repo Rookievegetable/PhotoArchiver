@@ -482,9 +482,9 @@ def test_cluster_results_dialog_open_does_not_reserve(
             source="ordered_suggestion",
         ),
     ])
-    # Owner 2026-11-22（迁移主线·阶段 2）：聚类入口在数据处理中心——结果
-    # 对话框读取该页所选特征数据。
-    window._data_processing_page.refresh_clustering()
+    # Owner 2026-11-22（迁移主线·阶段 2）：聚类入口在数据处理中心——
+    # 2.9.26：结果对话框读取该页**选中的聚类代际**（refresh 重建代际列表）。
+    window._data_processing_page.refresh()
     window._people_admin_page.refresh()
     import photo_archiver.presentation.views.cluster_results_dialog as crd
 
@@ -623,11 +623,17 @@ def test_cluster_results_dialog_exec_refreshes_pages(window, monkeypatch):
     """Owner 2026-11-23 交互审计：终审对话框关闭后——数据中心卡片与人员页
     匹配标记/统计必须重读（此前停留在打开前的陈旧状态）。"""
     import photo_archiver.presentation.views.cluster_results_dialog as crd
-    from photo_archiver.domain import RecognitionRun
+    from photo_archiver.domain import FaceClusterRun, RecognitionRun
 
     run = RecognitionRun(parameters={})
     window._context.repositories.recognition_runs.add_run(run)
-    window._data_processing_page.refresh_clustering()
+    # 2.9.26：复核入口＝选中聚类代际——须先播种一代（旧协议仅按特征数据
+    # 锚定即可打开；新契约没有代际就没有复核目标）。
+    cluster_run = FaceClusterRun(recognition_run_id=run.id, algorithm_version="v1")
+    window._context.repositories.face_clusters.add_cluster_run(cluster_run)
+    cluster_run.start()
+    cluster_run.complete(1, 1, 0)
+    window._data_processing_page.refresh()  # 代际列表重建（复核按选中代际）
     page_refresh = Mock()
     marks_refresh = Mock()
     monkeypatch.setattr(window._data_processing_page, "refresh", page_refresh)

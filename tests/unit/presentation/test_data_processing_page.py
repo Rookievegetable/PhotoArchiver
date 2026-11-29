@@ -18,13 +18,14 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel
 
 from photo_archiver.application.dtos.cluster_results import (
     ClusterCardView,
     ClusterDetailView,
     ClusterMemberDetail,
 )
-from photo_archiver.domain import Photo, PhotoPath
+from photo_archiver.domain import FaceClusterRun, Photo, PhotoPath
 from photo_archiver.presentation import ui_text as text
 from photo_archiver.presentation.views.data_processing_page import DataProcessingPage
 
@@ -387,9 +388,10 @@ def test_roster_combo_lists_all_roster_and_batches(page, controller):
 
 
 def test_clustering_card_availability_follows_selection_and_busy(page, controller):
-    """运行键＝有特征数据且不忙；查看结果键＝有代际且不忙（Owner 2026-11-23
-    交互审计：对话框内生成建议为写入操作，忙时须门控）；删除键＝有运行且
-    服务注入且不忙。"""
+    """运行键＝有特征数据且不忙；终审键＝**浏览区选中代际存在**且不忙
+    （2.9.26 门控拆分：复核上下文＝代际选择，与新建聚类区无关——Owner
+    2026-11-23 交互审计：对话框内生成建议为写入操作，忙时须门控）；
+    删除键＝有运行且服务注入且不忙。"""
     controller.list_recognition_runs.return_value = [_run_stub(datetime(2026, 1, 1))]
 
     page.refresh_clustering()
@@ -397,15 +399,130 @@ def test_clustering_card_availability_follows_selection_and_busy(page, controlle
     assert not page._cluster_results_button.isEnabled()  # 无代际
     assert not page._delete_run_record_button.isEnabled()  # 服务未注入
 
-    controller.has_cluster_generations.return_value = True
-    page.refresh_clustering()
-    assert page._cluster_results_button.isEnabled()
+    generation = _generation_stub()
+    controller.list_runs.return_value = [generation]
+    page.refresh()
+    assert page._cluster_results_button.isEnabled()  # 选中代际存在
 
     page.set_busy(True)
     assert not page._cluster_run_button.isEnabled()
     assert not page._cluster_results_button.isEnabled()  # 忙时门控
     page.set_busy(False)
     assert page._cluster_run_button.isEnabled()
+    assert page._cluster_results_button.isEnabled()
+
+
+def _generation_stub(parameters=None, created_at=None):
+    """聚类代际替身：id/时间/统计齐全，parameters 默认空快照。"""
+    stub = Mock(
+        id=uuid4(), created_at=created_at or datetime(2026, 1, 1),
+        status="completed", member_count=1,
+    )
+    stub.parameters = parameters if parameters is not None else {}
+    return stub
+
+
+def test_page_title_unified_with_nav_and_two_sections(page):
+    """验收 1/2：标题＝识别与复核（与导航一致）；新建聚类/浏览与复核结果
+    两分区标题可辨。"""
+    assert text.DATA_CENTER_TITLE == "识别与复核"
+    section_titles = {label.text() for label in page.findChildren(QLabel)}
+    assert text.DATA_CENTER_SECTION_NEW in section_titles
+    assert text.DATA_CENTER_SECTION_REVIEW in section_titles
+    # 三范围说明在位：特征数据（识别批次）/人员名单范围/聚类代际。
+    assert text.CLUSTER_PAGE_RUN_LABEL == "特征数据（识别批次）"
+    assert text.DATA_CENTER_ROSTER_LABEL == "人员名单范围"
+    assert text.DATA_CENTER_RUN_LABEL == "聚类代际"
+
+
+def test_selected_generation_returns_full_context_object(page, controller):
+    """验收 3 上下文权威：页面可取得选中代际完整 FaceClusterRun（id/识别
+    运行锚点/参数快照）。"""
+    generation = FaceClusterRun(
+        recognition_run_id=uuid4(), algorithm_version="v1",
+        parameters={"roster_batch_id": None},
+    )
+    controller.list_runs.return_value = [generation]
+    controller.list_cluster_cards.return_value = [_card(0, "甲", 1)]
+    page.refresh()
+
+    selected = page.selected_generation()
+    assert selected is generation
+    assert selected.recognition_run_id == generation.recognition_run_id
+    assert selected.parameters["roster_batch_id"] is None
+    assert page._cluster_results_button.isEnabled()
+
+
+def test_generation_deleted_falls_back_to_latest(page, controller):
+    """验收 8：当前代际被删除 → 刷新回退到最新可用代际（不留空选择）。"""
+    newest, older = _generation_stub(), _generation_stub()
+    controller.list_runs.return_value = [newest, older]
+    controller.list_cluster_cards.return_value = [_card(1, "甲", 1)]
+    page.refresh()
+    page._run_combo.setCurrentIndex(1)  # 选中 older
+
+    controller.list_runs.return_value = [newest]  # older 已删除
+    page.refresh()
+
+    assert page._run_combo.currentData() == newest.id  # 回退最新
+    assert page.selected_generation() is newest
+
+
+def test_refresh_prefers_new_generation_after_clustering(page, controller):
+    """2.9.26：聚类终态传入新代际 id → 优先选中；手动刷新保留当前选择。"""
+    old_gen = _generation_stub()
+    controller.list_runs.return_value = [old_gen]
+    controller.list_cluster_cards.return_value = [_card(1, "甲", 1)]
+    page.refresh()
+
+    new_gen = _generation_stub()
+    controller.list_runs.return_value = [new_gen, old_gen]
+    page.refresh(preferred_generation_id=new_gen.id)
+    assert page._run_combo.currentData() == new_gen.id
+
+    page.refresh()  # 手动刷新：保留当前选择
+    assert page._run_combo.currentData() == new_gen.id
+
+
+def test_generation_roster_snapshot_covers_the_four_states(page, controller):
+    """验收 4/5/6 名单快照四态表：None＝全部名单 / 有效批次＝该批次 /
+    键缺失与批次已删＝要求显式选择（绝不静默回落全部名单）。"""
+    from photo_archiver.presentation.roster_snapshot import RosterSnapshotState
+
+    batch_id = uuid4()
+    controller.list_roster_batches.return_value = [
+        SimpleNamespace(batch=Mock(
+            id=batch_id, file_name="名单A.xlsx",
+            created_at=datetime(2026, 1, 1, 8, 0), status="confirmed",
+        ), person_count=7),
+    ]
+    cases = [
+        (FaceClusterRun(recognition_run_id=uuid4(), algorithm_version="v1",
+                        parameters={"roster_batch_id": None}),
+         RosterSnapshotState.ALL, None),
+        (FaceClusterRun(recognition_run_id=uuid4(), algorithm_version="v1",
+                        parameters={"roster_batch_id": str(batch_id)}),
+         RosterSnapshotState.BATCH, batch_id),
+        (FaceClusterRun(recognition_run_id=uuid4(), algorithm_version="v1"),
+         RosterSnapshotState.REQUIRES_SELECTION, None),
+        (FaceClusterRun(recognition_run_id=uuid4(), algorithm_version="v1",
+                        parameters={"roster_batch_id": str(uuid4())}),
+         RosterSnapshotState.REQUIRES_SELECTION, None),
+        (FaceClusterRun(recognition_run_id=uuid4(), algorithm_version="v1",
+                        parameters={"roster_batch_id": "not-a-uuid"}),
+         RosterSnapshotState.REQUIRES_SELECTION, None),
+    ]
+    for generation, expected_state, expected_batch in cases:
+        controller.list_runs.return_value = [generation]
+        controller.list_cluster_cards.return_value = []
+        page.refresh()
+        snapshot = page.selected_generation_roster_snapshot()
+        assert snapshot.state is expected_state, generation.parameters
+        assert snapshot.batch_id == expected_batch
+        if expected_state is RosterSnapshotState.BATCH:
+            assert "名单A.xlsx" in snapshot.batch_label
+        if expected_state is RosterSnapshotState.REQUIRES_SELECTION:
+            assert snapshot.hint  # 明确提示（缺失/已删/无效）
 
 
 def test_no_feature_runs_disables_run_button_with_hint(page, controller):

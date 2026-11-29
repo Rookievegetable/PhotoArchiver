@@ -14,6 +14,8 @@ pytest.importorskip("PySide6")
 import math
 import time
 from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
@@ -161,8 +163,10 @@ class _Harness:
         self.recognition_run = RecognitionRun(parameters={})
         self.runs.add_run(self.recognition_run)
 
-    def add_person(self, name, roster_order=None):
-        person = Person(name=name, roster_order=roster_order)
+    def add_person(self, name, roster_order=None, source_batch_id=None):
+        person = Person(
+            name=name, roster_order=roster_order, source_batch_id=source_batch_id,
+        )
         self.persons[person.id] = person
         return person
 
@@ -185,10 +189,12 @@ class _Harness:
         self.observations.add_many([observation])
         return observation
 
-    def add_generation(self, member_spec, *, outcomes=None):
-        """member_spec: [(sort_key, [observation, ...])]; outcomes: photo→outcome."""
+    def add_generation(self, member_spec, *, outcomes=None, parameters=None):
+        """member_spec: [(sort_key, [observation, ...])]; outcomes: photo→outcome；
+        parameters: 代际参数快照（2.9.26 名单范围解析的权威来源）。"""
         cluster_run = FaceClusterRun(
             recognition_run_id=self.recognition_run.id, algorithm_version="v1",
+            parameters=parameters or {},
         )
         self.clusters.add_cluster_run(cluster_run)
         clusters = []
@@ -1889,3 +1895,192 @@ def test_generate_refused_when_coordinator_busy(qtbot):
     dialog._on_generate_clicked()
 
     assert dialog._feedback_label.text() == text.CLUSTER_PAIRING_BATCH_BUSY
+
+
+# ── 2.9.26 代际名单范围快照（建议口径以代际快照为准） ───────────────────────
+
+
+def _suggest_stub():
+    """建议服务替身：捕获 StartSuggestPairingsCommand 并返回合法摘要。"""
+    return Mock(return_value=SimpleNamespace(
+        suggestions=1, sample_matched=0, ordered=0,
+        auto_confirmed=0, auto_confirm_blocked_reason=None,
+    ))
+
+
+def _scope_dialog(harness, qtbot, suggest, options, *, parameters=None):
+    """配对模式 + 代际名单快照选项的对话框（单代际，参数快照可注入）。"""
+    _, workbench, ignore, results, roster = harness.build_services()
+    harness.add_generation([("k|a|000000", [])], parameters=parameters)
+    dialog = ClusterResultsDialog(
+        results, harness.recognition_run.id,
+        suggest_service=suggest, workbench_service=workbench,
+        ignore_service=ignore, list_persons=roster,
+        roster_scope_options=options,
+    )
+    qtbot.addWidget(dialog)
+    return dialog
+
+
+def test_suggestions_use_generation_snapshot_batch_scope(qtbot):
+    """验收 4：有效批次快照锁定建议名单口径（UI 说明来源=本代际快照）。"""
+    batch_a, batch_b = uuid4(), uuid4()
+    harness = _Harness()
+    jia = harness.add_person("甲", 1, source_batch_id=batch_a)
+    harness.add_person("乙", 2, source_batch_id=batch_b)
+    suggest = _suggest_stub()
+    dialog = _scope_dialog(
+        harness, qtbot, suggest,
+        ((batch_a, "名单A.xlsx"), (batch_b, "名单B.xlsx")),
+        parameters={"roster_batch_id": str(batch_a)},
+    )
+
+    locked = text.CLUSTER_REVIEW_SCOPE_LOCKED_BATCH.format(label="名单A.xlsx")
+    assert locked in dialog._scope_label.text()
+    assert [person.id for person in dialog._effective_roster()] == [jia.id]
+    assert dialog._generate_button.isEnabled()
+
+    dialog._generate_button.click()
+
+    command = suggest.execute.call_args[0][0]
+    assert command.source_batch_id == batch_a  # 快照决定口径
+    assert dialog._scope_combo.isHidden()  # 锁定口径无覆盖选择器
+
+
+def test_snapshot_none_means_all_persons_explicitly(qtbot):
+    """验收 5：快照字段存在且为 None＝明确「全部名单」（锁定口径）。"""
+    harness = _Harness()
+    harness.add_person("甲", 1, source_batch_id=uuid4())
+    suggest = _suggest_stub()
+    dialog = _scope_dialog(
+        harness, qtbot, suggest, ((uuid4(), "名单A.xlsx"),),
+        parameters={"roster_batch_id": None},
+    )
+
+    assert text.CLUSTER_REVIEW_SCOPE_LOCKED_ALL in dialog._scope_label.text()
+    assert len(dialog._effective_roster()) == 1  # 全部名单口径
+
+    dialog._generate_button.click()
+
+    command = suggest.execute.call_args[0][0]
+    assert command.source_batch_id is None
+
+
+def test_missing_snapshot_requires_explicit_scope_before_suggestions(qtbot):
+    """验收 6：旧代际无快照键 → 生成建议禁用，须显式选择范围（含「全部
+    名单」的显式选择）。"""
+    harness = _Harness()
+    batch_id = uuid4()
+    harness.add_person("甲", 1, source_batch_id=batch_id)
+    suggest = _suggest_stub()
+    dialog = _scope_dialog(harness, qtbot, suggest, ((batch_id, "名单A.xlsx"),))
+
+    assert not dialog._generate_button.isEnabled()  # 占位未选＝禁用
+    assert not dialog._scope_combo.isHidden()  # 覆盖选择器可见（显式选择入口）
+    placeholder = text.CLUSTER_REVIEW_SCOPE_OVERRIDE_PLACEHOLDER
+    assert placeholder in dialog._scope_combo.itemText(0)
+
+    # 显式选择「全部名单」→ 允许按全部名单生成（命令批次＝None）。
+    dialog._scope_combo.setCurrentIndex(1)
+    assert dialog._generate_button.isEnabled()
+    dialog._generate_button.click()
+    command = suggest.execute.call_args[0][0]
+    assert command.source_batch_id is None
+
+
+def test_missing_snapshot_batch_scope_after_explicit_choice(qtbot):
+    """显式选择批次 → 建议按该批次生成（口径来源＝用户显式选择）。"""
+    harness = _Harness()
+    batch_id = uuid4()
+    harness.add_person("甲", 1, source_batch_id=batch_id)
+    suggest = _suggest_stub()
+    dialog = _scope_dialog(harness, qtbot, suggest, ((batch_id, "名单A.xlsx"),))
+
+    batch_index = next(
+        index for index in range(dialog._scope_combo.count())
+        if dialog._scope_combo.itemData(index) == batch_id
+    )
+    dialog._scope_combo.setCurrentIndex(batch_index)
+    dialog._generate_button.click()
+
+    command = suggest.execute.call_args[0][0]
+    assert command.source_batch_id == batch_id
+
+
+def test_deleted_batch_reference_requires_explicit_scope(qtbot):
+    """验收 6：快照引用的批次已删除 → 要求显式选择，绝不默认全部名单。"""
+    harness = _Harness()
+    harness.add_person("甲", 1)
+    suggest = _suggest_stub()
+    dialog = _scope_dialog(
+        harness, qtbot, suggest, ((uuid4(), "名单A.xlsx"),),
+        parameters={"roster_batch_id": str(uuid4())},
+    )
+
+    assert "已不存在" in dialog._scope_hint.text()
+    assert not dialog._generate_button.isEnabled()  # 占位未选＝禁用
+
+
+def test_invalid_snapshot_requires_explicit_scope(qtbot):
+    """验收 6：快照 ID 无法解析 → 要求显式选择，绝不默认全部名单。"""
+    harness = _Harness()
+    harness.add_person("甲", 1)
+    suggest = _suggest_stub()
+    dialog = _scope_dialog(
+        harness, qtbot, suggest, ((uuid4(), "名单A.xlsx"),),
+        parameters={"roster_batch_id": "not-a-uuid"},
+    )
+
+    assert not dialog._generate_button.isEnabled()
+    assert not dialog._scope_combo.isHidden()
+
+
+def test_scope_failure_does_not_block_readonly_browsing(qtbot):
+    """验收 7：快照异常只影响建议生成——簇列表/详情浏览照常可用。"""
+    harness = _Harness()
+    photo_a = harness.add_photo("photos/a.jpg")
+    o1 = harness.add_observation(photo_a, 0, 0.0)
+    harness.add_generation(
+        [("k|a|000000", [o1])],
+        parameters={"roster_batch_id": str(uuid4())},  # 批次已删
+    )
+    suggest = _suggest_stub()
+    dialog = _scope_dialog(
+        harness, qtbot, suggest, ((uuid4(), "名单A.xlsx"),),
+    )
+
+    assert dialog._cluster_list.count() == 1  # 只读浏览照常
+    assert "第 1 组" in dialog._cluster_list.item(0).text()
+
+
+def test_scope_follows_generation_switch_inside_dialog(qtbot):
+    """2.9.26：对话框内切换代际 → 名单口径随该代际快照重解析（代际为上下
+    文权威）。"""
+    batch_a = uuid4()
+    harness = _Harness()
+    harness.add_person("甲", 1, source_batch_id=batch_a)
+    suggest = _suggest_stub()
+    _, workbench, ignore, results, roster = harness.build_services()
+    with_batch, _ = harness.add_generation(
+        [("k|a|000000", [])], parameters={"roster_batch_id": str(batch_a)},
+    )
+    all_scope, _ = harness.add_generation(
+        [("k|b|000001", [])], parameters={"roster_batch_id": None},
+    )
+    dialog = ClusterResultsDialog(
+        results, harness.recognition_run.id,
+        suggest_service=suggest, workbench_service=workbench,
+        ignore_service=ignore, list_persons=roster,
+        roster_scope_options=((batch_a, "名单A.xlsx"),),
+        initial_cluster_run_id=with_batch.id,
+    )
+    qtbot.addWidget(dialog)
+    assert "名单A.xlsx" in dialog._scope_label.text()  # 初始代际＝批次快照
+
+    all_index = next(
+        index for index in range(dialog._generation_combo.count())
+        if dialog._generation_combo.itemData(index) == all_scope.id
+    )
+    dialog._generation_combo.setCurrentIndex(all_index)
+
+    assert text.CLUSTER_REVIEW_SCOPE_LOCKED_ALL in dialog._scope_label.text()
