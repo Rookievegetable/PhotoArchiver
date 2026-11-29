@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QLabel,
     QHBoxLayout,
+    QMenu,
     QListWidget,
     QListWidgetItem,
     QPushButton,
@@ -700,9 +701,11 @@ class MainWindow(QMainWindow):
         header_layout.addStretch()
         layout.addWidget(header)
 
-        # 追加轮 22（Owner：照片库批次轴）：按识别运行（特征批次）查看照片 +
-        # 删除该批次照片及记录（B+C 合并入口，与人员名单的批次查看/删除
-        # 逻辑同构——下拉筛选 + 单个 danger 入口）。
+        # 追加轮 22（Owner：照片库批次轴）：按识别运行（特征批次）查看照片。
+        # 2.9.28（Owner：批次入口与选区操作栏优化）：危险删除与筛选控件视觉
+        # 分离——「删除该批次照片及识别记录……」收纳进次级「批次操作」菜单
+        # （触发既有 _on_library_delete_run_clicked，不复制删除逻辑）；全部
+        # 照片视图/忙碌时菜单项禁用（_render_batch_ops_state 统一驱动）。
         batch_row = QHBoxLayout()
         batch_label = QLabel(text.LIBRARY_RUN_FILTER_LABEL, content)
         self._library_run_combo = QComboBox(content)
@@ -713,15 +716,27 @@ class MainWindow(QMainWindow):
         )
         batch_row.addWidget(batch_label)
         batch_row.addWidget(self._library_run_combo)
-        self._library_delete_run_button = QPushButton(
-            text.LIBRARY_DELETE_RUN_BUTTON, content,
+        batch_row.addSpacing(16)
+        self._batch_menu = QMenu(self)
+        self._library_delete_run_action = self._batch_menu.addAction(
+            text.LIBRARY_DELETE_RUN_MENU_ITEM,
         )
-        self._library_delete_run_button.clicked.connect(
+        self._library_delete_run_action.triggered.connect(
             self._on_library_delete_run_clicked,
         )
-        assign_role(self._library_delete_run_button, ROLE_DANGER)
-        self._library_delete_run_button.setEnabled(False)
-        batch_row.addWidget(self._library_delete_run_button)
+        self._batch_ops_button = QToolButton(content)
+        self._batch_ops_button.setText(text.LIBRARY_BATCH_MENU)
+        self._batch_ops_button.setToolTip(text.LIBRARY_BATCH_MENU_TOOLTIP)
+        self._batch_ops_button.setMenu(self._batch_menu)
+        self._batch_ops_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup,
+        )
+        self._batch_ops_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextOnly,
+        )
+        assign_role(self._batch_ops_button, ROLE_SECONDARY)
+        self._batch_ops_button.setEnabled(False)
+        batch_row.addWidget(self._batch_ops_button)
         batch_row.addStretch()
         layout.addLayout(batch_row)
         self._library_run_filter_id = None
@@ -733,17 +748,22 @@ class MainWindow(QMainWindow):
         self._filter_bar.filter_changed.connect(self._on_filter_changed)
         self._filter_bar.clear_requested.connect(self._clear_all_filters)
 
-        # 选择态操作栏（Batch 4 语义保持 + 2026-09-30 选中态优化）：选择操作
-        # 簇靠左、业务批量动作右对齐。「全选」常驻可见——0 选区时也能建立第一
-        # 次选区；「清除选择」仅在有选区时出现；危险批量操作（蓝图条 3）仍然
-        # 不在无选区时出现。Batch 7 视觉层级：归档为主操作，移除登记为危险操作。
+        # 选择态操作栏（Batch 4 语义保持 + 2026-09-30 选中态优化；2.9.28 选
+        # 区上下文集中）：左侧＝常驻「全选」＋已选择数量＋清除选择（0 选区
+        # 时数量与清除隐藏）；右侧＝归档所选（primary）→ 指定人员归档
+        # （success）→ 移除登记（danger），批量动作仅在选区非空时出现。
+        # 「全选」只作用于当前墙面模型行（tooltip 明示作用范围）。
         selection_row = QHBoxLayout()
         self._select_all_button = QPushButton(self)
         self._select_all_button.setText(text.SELECT_ALL_PHOTOS)
+        self._select_all_button.setToolTip(text.LIBRARY_SELECT_ALL_TOOLTIP)
         self._select_all_button.clicked.connect(self._on_select_all_clicked)
         # 参考图基线：非主操作用浅底描边的次级形态。
         assign_role(self._select_all_button, ROLE_SECONDARY)
         selection_row.addWidget(self._select_all_button)
+        self._selection_count_label = QLabel("", self)
+        self._selection_count_label.setVisible(False)
+        selection_row.addWidget(self._selection_count_label)
         self._clear_selection_button = QPushButton(self)
         self._clear_selection_button.setText(text.CLEAR_SELECTION)
         self._clear_selection_button.clicked.connect(self._on_clear_selection_clicked)
@@ -771,8 +791,8 @@ class MainWindow(QMainWindow):
         # 禁用态由 QSS :disabled 规则自动置灰（追加轮 31 的选区门控制）。
         assign_role(self._manual_attribution_button, ROLE_SUCCESS)
         for button in (
-            self._bulk_archive_button, self._bulk_delete_button,
-            self._manual_attribution_button,
+            self._bulk_archive_button, self._manual_attribution_button,
+            self._bulk_delete_button,
         ):
             button.setVisible(False)
             selection_row.addWidget(button)
@@ -1203,6 +1223,12 @@ class MainWindow(QMainWindow):
         count = len(self._collect_selected_photo_ids())
         busy = self._task_coordinator.is_busy
         self._select_all_button.setEnabled(not busy)
+        # 2.9.28：选区数量文案——由实际选区结果驱动，随批量动作同现同隐。
+        self._selection_count_label.setVisible(count > 0)
+        if count:
+            self._selection_count_label.setText(
+                text.LIBRARY_SELECTION_COUNT.format(count=count),
+            )
         self._clear_selection_button.setVisible(count > 0)
         self._clear_selection_button.setEnabled(count > 0 and not busy)
         for button, template in (
@@ -1210,8 +1236,11 @@ class MainWindow(QMainWindow):
             (self._bulk_delete_button, text.BULK_DELETE_BUTTON),
         ):
             button.setVisible(count > 0)
-            button.setText(template.format(count=count))
             button.setEnabled(count > 0 and not busy)
+            if count:
+                # 数量仅在选区非空时改写（0 选区按钮在隐藏栏内，不出现"（0）"
+                # 类无效文案——与人员页选区栏同一教训）。
+                button.setText(template.format(count=count))
         # 追加轮 29：指定人员归档——选区非空即可见。追加轮 31（Owner：
         # 单脸硬前提前置）：**任一张选中照片不满足条件（多人脸/已归属/
         # 未聚类等）＝入口直接禁用**（tooltip 说明原因）；计数读口免反序列
@@ -1321,7 +1350,7 @@ class MainWindow(QMainWindow):
         finally:
             combo.blockSignals(False)
         self._library_run_filter_id = None
-        self._library_delete_run_button.setEnabled(False)
+        self._render_batch_ops_state()
         self._filter_bar.clear()
 
     def _on_show_all_statuses_clicked(self) -> None:
@@ -1379,9 +1408,7 @@ class MainWindow(QMainWindow):
         self._overview_page.set_busy(coordinator.is_busy, coordinator.label)
         self._people_admin_page.set_busy(coordinator.is_busy)
         self._library_run_combo.setEnabled(not coordinator.is_busy)
-        self._library_delete_run_button.setEnabled(
-            not coordinator.is_busy and self._library_run_filter_id is not None
-        )
+        self._render_batch_ops_state()
         self._update_photo_empty_state()
         self._cancel_action.setEnabled(coordinator.can_cancel)
         self._cancel_action.setToolTip(
@@ -2003,10 +2030,7 @@ class MainWindow(QMainWindow):
                 # filter behind the "全部照片" label.
                 self._library_run_filter_id = None
                 combo.setCurrentIndex(0)
-        self._library_delete_run_button.setEnabled(
-            not self._task_coordinator.is_busy
-            and self._library_run_filter_id is not None
-        )
+        self._render_batch_ops_state()
         combo.blockSignals(False)
 
     def _on_library_run_changed(self, index: int) -> None:
@@ -2018,11 +2042,24 @@ class MainWindow(QMainWindow):
             return
         combo = self._library_run_combo
         self._library_run_filter_id = combo.itemData(index)
-        self._library_delete_run_button.setEnabled(
-            self._library_run_filter_id is not None,
-        )
+        self._render_batch_ops_state()
         self._photo_list.clearSelection()
         self._refresh_photo_list()
+
+    def _render_batch_ops_state(self) -> None:
+        """批次操作菜单可用性（2.9.28 统一驱动）.
+
+        「全部照片」视图（无选中批次）＝入口与删除菜单项禁用；选中具体批次
+        ＝可用；忙碌＝整体禁用（禁用控件不能触发操作）。三个刷新点（下拉
+        重填/批次切换/任务忙碌翻转）与统一清除路径都收敛到本方法。
+        """
+        has_batch = self._library_run_filter_id is not None
+        self._batch_ops_button.setEnabled(
+            not self._task_coordinator.is_busy and has_batch,
+        )
+        self._library_delete_run_action.setEnabled(
+            not self._task_coordinator.is_busy and has_batch,
+        )
 
     def _on_library_delete_run_clicked(self) -> None:
         """删除该批次照片及记录（B+C 合并入口；与人员批次删除同构）。"""

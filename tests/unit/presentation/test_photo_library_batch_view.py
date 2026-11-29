@@ -21,6 +21,7 @@ from photo_archiver.domain import (
     RunPhotoSnapshot,
 )
 from photo_archiver.infrastructure.config import AppSettings
+from photo_archiver.presentation import ui_text as text
 from photo_archiver.presentation.views.main_window import MainWindow
 
 _BASE_ISO = "2026-10-28T08:00:00"
@@ -62,14 +63,21 @@ def test_library_batch_combo_filters_photo_wall(qtbot, tmp_path: Path) -> None:
     assert combo.count() == 2  # 全部照片 + 1 个运行
     assert combo.itemData(0) is None
     assert combo.itemData(1) == run.id
-    assert window._library_delete_run_button.isEnabled() is False
+    # 2.9.28：批次删除收纳进「批次操作」菜单——全部照片视图＝入口与菜单项
+    # 均禁用；菜单项文案写明影响范围（照片及识别记录）。
+    assert window._batch_ops_button.isEnabled() is False
+    assert not window._library_delete_run_action.isEnabled()
+    assert window._batch_menu.actions()[0] is window._library_delete_run_action
+    assert window._library_delete_run_action.text() == text.LIBRARY_DELETE_RUN_MENU_ITEM
+    assert window._batch_ops_button.text() == text.LIBRARY_BATCH_MENU
 
     window._refresh_photo_list()
     assert window._photo_list_model.rowCount() == 2
 
     combo.setCurrentIndex(1)  # 选中运行
     assert window._library_run_filter_id == run.id
-    assert window._library_delete_run_button.isEnabled() is True
+    assert window._batch_ops_button.isEnabled() is True
+    assert window._library_delete_run_action.isEnabled() is True
     assert window._photo_list_model.rowCount() == 1  # 只有快照内照片
     assert window._filter_bar._status_counts["unmatched"] == 1
     # 过滤后的身份映射只含快照内照片（详情/导出口径一致）
@@ -77,7 +85,8 @@ def test_library_batch_combo_filters_photo_wall(qtbot, tmp_path: Path) -> None:
 
     combo.setCurrentIndex(0)  # 回到全部照片
     assert window._library_run_filter_id is None
-    assert window._library_delete_run_button.isEnabled() is False
+    assert window._batch_ops_button.isEnabled() is False
+    assert not window._library_delete_run_action.isEnabled()
     assert window._photo_list_model.rowCount() == 2
 
 
@@ -106,6 +115,64 @@ def test_deleted_run_resets_invisible_batch_filter(qtbot, tmp_path: Path) -> Non
 
     assert window._library_run_combo.currentData() is None
     assert window._library_run_filter_id is None
-    assert not window._library_delete_run_button.isEnabled()
+    assert not window._batch_ops_button.isEnabled()
+    assert not window._library_delete_run_action.isEnabled()
     window._refresh_photo_list()
     assert window._photo_list_model.rowCount() == 2
+
+
+def test_batch_delete_action_uses_selected_batch_context(
+    qtbot, tmp_path: Path, monkeypatch,
+) -> None:
+    """2.9.28：菜单项触发既有删除入口——命令携带选中批次 ID 与可读名称，
+    保留 run 记录删除语义（delete_run_record=True）。"""
+    context, run, _photos = _seed(tmp_path)
+    window = MainWindow(context)
+    qtbot.addWidget(window)
+    window._library_run_combo.setCurrentIndex(1)
+    assert window._library_run_filter_id == run.id
+
+    import photo_archiver.presentation.views.main_window as main_window_module
+
+    captured: dict = {}
+    fake_dialog = type("D", (), {"exec": lambda self: 0})()
+
+    def factory(*args, **kwargs):
+        captured.update({"args": args, **kwargs})
+        return fake_dialog
+
+    monkeypatch.setattr(main_window_module, "RunPhotosDeletionDialog", factory)
+    window._library_delete_run_action.trigger()
+
+    assert captured["args"][1] == run.id  # 删除对象＝选中批次
+    label = captured["args"][2] if len(captured["args"]) > 2 else captured.get("run_label")
+    assert label and label != text.LIBRARY_RUN_FILTER_ALL  # 可读批次名称（非"全部照片"）
+    assert captured.get("delete_run_record") is True  # 识别记录一并删除语义
+
+
+def test_busy_disables_batch_menu_and_selection_ops(qtbot, tmp_path: Path) -> None:
+    """2.9.28 任务门控：忙碌 → 批次操作菜单入口/删除菜单项/选区批量操作/
+    全选全部禁用（禁用控件不能触发操作）；任务结束后按当前批次与选区恢复。"""
+    context, run, _photos = _seed(tmp_path)
+    window = MainWindow(context)
+    qtbot.addWidget(window)
+    window._library_run_combo.setCurrentIndex(1)  # 选中批次
+    window._refresh_photo_list()
+    window._photo_list.selectAll()  # 建立选区（当前墙面 1 张）
+    assert window._batch_ops_button.isEnabled()
+
+    reservation = window._task_coordinator.reserve("扫描")
+    window._on_task_state_changed()
+    assert not window._batch_ops_button.isEnabled()
+    assert not window._library_delete_run_action.isEnabled()
+    assert not window._select_all_button.isEnabled()
+    assert not window._bulk_archive_button.isEnabled()
+    assert not window._bulk_delete_button.isEnabled()
+
+    window._task_coordinator.release(reservation)
+    window._on_task_state_changed()
+    assert window._batch_ops_button.isEnabled()  # 仍选中批次 → 恢复
+    assert window._library_delete_run_action.isEnabled()
+    assert window._select_all_button.isEnabled()
+    assert window._bulk_archive_button.isEnabled()  # 选区未被任务清除
+    assert window._bulk_delete_button.isEnabled()

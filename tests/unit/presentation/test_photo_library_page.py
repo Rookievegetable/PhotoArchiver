@@ -111,14 +111,19 @@ def test_bulk_bar_appears_only_with_selection_and_counts(library) -> None:
     window._photo_list_model.load_photos([photo])
     assert not window._bulk_archive_button.isVisible()
     assert not window._bulk_delete_button.isVisible()
+    # 2.9.28：选区数量文案与批量操作同现同隐（0 选区隐藏）。
+    assert not window._selection_count_label.isVisible()
     selection = window._photo_list.selectionModel()
     selection.select(window._photo_list_model.index(0, 0), selection.SelectionFlag.Select)
     assert window._bulk_archive_button.isVisible()
     assert window._bulk_archive_button.text() == text.BULK_ARCHIVE_BUTTON.format(count=1)
     assert window._bulk_delete_button.text() == text.BULK_DELETE_BUTTON.format(count=1)
+    assert window._selection_count_label.isVisible()
+    assert window._selection_count_label.text() == text.LIBRARY_SELECTION_COUNT.format(count=1)
     selection.clearSelection()
     assert not window._bulk_archive_button.isVisible()
     assert not window._bulk_delete_button.isVisible()
+    assert not window._selection_count_label.isVisible()
 
 
 def test_bulk_bar_disables_during_busy(library) -> None:
@@ -212,11 +217,13 @@ def _wait_laid_out(qtbot, window) -> None:
 
 
 def test_select_all_button_is_permanent_without_selection(library) -> None:
-    """§19：「全选」常驻可见可用；0 选区时批量动作/清除选择全部隐藏。"""
+    """§19：「全选」常驻可见可用；0 选区时批量动作/清除选择全部隐藏。
+    2.9.28：tooltip 明示作用范围＝当前照片墙（当前筛选/批次结果）。"""
     window = library.window
     assert window._select_all_button.text() == text.SELECT_ALL_PHOTOS
     assert window._select_all_button.isVisible()
     assert window._select_all_button.isEnabled()
+    assert text.LIBRARY_SELECT_ALL_TOOLTIP in window._select_all_button.toolTip()
     assert not window._clear_selection_button.isVisible()
     assert not window._bulk_archive_button.isVisible()
     assert not window._bulk_delete_button.isVisible()

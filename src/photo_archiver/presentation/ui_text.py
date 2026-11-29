@@ -1253,7 +1253,13 @@ RUN_DELETE_RECORD_DONE = (
 # 合并删除（照片及记录＝B+C 并入一次确认、单事务）。
 LIBRARY_RUN_FILTER_LABEL = "特征批次："
 LIBRARY_RUN_FILTER_ALL = "全部照片"
-LIBRARY_DELETE_RUN_BUTTON = "删除该批次…"
+# 2.9.28 批次入口改版：筛选与删除入口视觉分离——危险删除收纳进「批次操作」
+# 菜单（次级形态），菜单项写明影响范围（照片及识别记录）。
+LIBRARY_BATCH_MENU = "批次操作"
+LIBRARY_BATCH_MENU_TOOLTIP = "当前所选批次的影响范围操作；「全部照片」视图下不可用。"
+LIBRARY_DELETE_RUN_MENU_ITEM = "删除该批次照片及识别记录……"
+LIBRARY_SELECT_ALL_TOOLTIP = "仅选中当前照片墙（当前筛选/批次结果）内的照片；切换筛选或批次将清空旧选区。"
+LIBRARY_SELECTION_COUNT = "已选择 {count} 张"
 RUN_DELETE_BATCH_DIALOG_TITLE = "删除该识别批次的照片及记录"
 RUN_DELETE_BATCH_BUTTON = "删除该批次照片及记录"
 RUN_DELETE_BATCH_IMPACT_EXTRA = (
