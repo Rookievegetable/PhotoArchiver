@@ -493,3 +493,53 @@ Owner 开发方案直接下发执行（只调界面呈现与必要文案，不�
   隐/数量/删除文本/边界置灰、角色（delete=danger/manage=secondary）、
   按钮右缘不越出页面。
 - 版本三处同步：pyproject 2.9.27 + `APP_VERSION` + 冒烟窗口标题断言。
+
+## 13. 追加轮（2026-11-30，v2.9.28）：照片库批次入口与选区操作栏优化
+
+Owner 开发方案直接下发执行（只调界面层级与文案；不改筛选/归档/删除/人员
+归属规则；状态筛选**「全选／取消全选」双键按已验收设计保留**）。
+
+### 批次筛选区（main_window.py）
+
+- 红色「删除该批次…」按钮（`_library_delete_run_button`）退役 → 次级
+  「批次操作」QToolButton 菜单（`_batch_menu` + `_library_delete_run_
+  action`），与筛选下拉以 16px 组间距视觉分离；菜单项文案写明影响范围
+  （删除该批次照片及识别记录……），触发既有 `_on_library_delete_run_
+  clicked`（RunPhotosDeletionDialog：影响预览/知悉确认/级联/`delete_run_
+  record=True` 零变化——测试捕获断言 run_id/名称/旗标）。
+- `_render_batch_ops_state()` 统一驱动：全部照片视图或忙碌 → 入口与菜单
+  项禁用；选中批次 → 可用。四个同步点＝`_refresh_library_runs`（下拉重
+  填/批次被删回退"全部照片"并清内部 id）、`_on_library_run_changed`、
+  `_on_task_state_changed`（忙碌翻转）、`_clear_all_filters`（统一清除）。
+
+### 选区操作区（main_window.py）
+
+- 左侧＝常驻「全选」（新增 tooltip：只作用于当前照片墙/当前筛选结果，切
+  换筛选清空旧选区）＋「已选择 N 张」计数标签＋清除选择；右侧＝归档所选
+  （primary）→ 指定人员归档（success，预检/阻止 tooltip 不变）→ 移除登
+  记（danger）。计数由 `_collect_selected_photo_ids()` 实际结果驱动，与
+  批量动作同现同隐。
+- **0 选区不显示无效"（0）"文案**：批量按钮与数量标签的文本仅在 count>0
+  时改写（2.9.27 人员页同一教训——探针在隐藏态发现"归档所选（0）"）。
+
+### 文案（ui_text）
+
+- 新增 `LIBRARY_BATCH_MENU`/`LIBRARY_BATCH_MENU_TOOLTIP`/
+  `LIBRARY_DELETE_RUN_MENU_ITEM`/`LIBRARY_SELECT_ALL_TOOLTIP`/
+  `LIBRARY_SELECTION_COUNT`；`LIBRARY_DELETE_RUN_BUTTON` 退役。沿用既有
+  删除确认文案（入口与对话框披露范围一致）。
+
+### 样式（visual_style.py）
+
+- 零新增——2.9.27 已补 `QMenu::item:disabled`，既有 QMenu surface/
+  selected/separator 与按钮角色体系覆盖本轮需求。
+
+### 测试与门禁
+
+- batch_view 5 用例：全部照片/选中批次/刷新保留/批次删除回退的菜单契约、
+  菜单项文本、删除动作捕获（run_id/可读名称/delete_run_record=True）、忙
+  碌门控与恢复。photo_library：数量文案同现同隐、全选 tooltip；既有全选
+  范围/清空/归档预检/零态用例保持。**测试坑**：monkeypatch 须打在**消费
+  方模块**（main_window 的导入名）而非源模块——模块级 from-import 在导
+  入时已绑定符号。探针幂等化（IntegrityError 容忍）后双主题过两遍。
+- 版本三处同步：pyproject 2.9.28 + `APP_VERSION` + 冒烟窗口标题断言。
