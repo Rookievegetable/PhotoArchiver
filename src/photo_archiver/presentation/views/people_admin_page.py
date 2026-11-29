@@ -5,6 +5,16 @@ makes it editable: add, edit, delete (through the existing danger-confirm
 dialog) and drag-reorder. ``来源批次`` shows which import brought a person in,
 and the batch selector offers a read-only review of one batch at a time.
 
+2.9.27（Owner：操作层级优化）——操作栏按影响范围分三级：
+
+- **常用操作栏**：新增人员（主操作）＋导入名单＋「名单管理」菜单（收纳
+  「删除导入批次……」与「清空全部人员……」两个影响范围更大的操作，不再
+  以常驻红色实底按钮平铺；忙碌/无批次/空名单时对应入口禁用）。
+- **选区操作栏**：仅有选中人员时显示——已选择 N 人＋编辑＋上移/下移＋
+  删除所选（N）（危险样式；数量与启用状态由选区唯一驱动）。
+- **人员表格和统计区**：布局与统计口径不变（复选框/表头全选仍镜像选区，
+  选择模型仍是唯一语义源）。
+
 Layer note: the page talks to Application services only (DEP-010); it owns no
 repository, no SQL and no business rule — validation errors come back from
 ``ManagePeopleService`` and are shown verbatim.
@@ -27,6 +37,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -400,29 +411,16 @@ class PeopleAdminPage(QWidget):
         review_row.addWidget(self._batch_hint, 1)
         layout.addLayout(review_row)
 
-        # 工具栏固定两行（阶段 2）：第一行＝新增/导入＋编辑/上移/下移；
-        # 第二行＝三个 danger 入口平铺（styleRole=danger 即实底红，样式链
-        # 零变化）；不做更多菜单/自研 FlowLayout。
+        # 2.9.27 操作层级：常用操作栏（新增/导入/名单管理菜单）＋选区操作
+        # 栏（有选中人员时显示）＋表格——原两行平铺（三个常驻 danger 按钮）
+        # 按影响范围收纳：批次删除/清空进菜单，删除所选随选区。
         primary_row = QHBoxLayout()
         self._add_button = QPushButton(text.PEOPLE_PAGE_ADD_BUTTON, self)
         self._add_button.clicked.connect(self._on_add_clicked)
         assign_role(self._add_button, ROLE_PRIMARY)
-        # 参考图基线（Owner 2026-10-30）：编辑/上移/下移＝浅底描边次级形态。
-        self._edit_button = QPushButton(text.PEOPLE_PAGE_EDIT_BUTTON, self)
-        self._edit_button.clicked.connect(self._on_edit_selected_clicked)
-        assign_role(self._edit_button, ROLE_SECONDARY)
-        self._move_up_button = QPushButton(text.PEOPLE_PAGE_MOVE_UP, self)
-        self._move_up_button.clicked.connect(lambda: self.move_selected(-1))
-        assign_role(self._move_up_button, ROLE_SECONDARY)
-        self._move_down_button = QPushButton(text.PEOPLE_PAGE_MOVE_DOWN, self)
-        self._move_down_button.clicked.connect(lambda: self.move_selected(1))
-        assign_role(self._move_down_button, ROLE_SECONDARY)
         # Fluent 图标（Owner 2026-10-30 裁决：DEC-10=A 按图推翻）——缺失字体
         # 时优雅降级为纯文字；按钮语义/角色赋值零变化。
         assign_button_icon(self._add_button, "add_friend", token("pa-accent-text"))
-        assign_button_icon(self._edit_button, "edit", token("pa-text-secondary"))
-        assign_button_icon(self._move_up_button, "up", token("pa-text-secondary"))
-        assign_button_icon(self._move_down_button, "down", token("pa-text-secondary"))
         # 名单导入（Owner 2026-10-30 移入本页）：次级形态 + 文档图标；
         # 点击只发请求信号，处理器仍走主窗口的 _import_action（准入/置灰链
         # 零变化）。
@@ -431,32 +429,67 @@ class PeopleAdminPage(QWidget):
         assign_role(self._import_button, ROLE_SECONDARY)
         assign_button_icon(self._import_button, "document", token("pa-text-secondary"))
         self._import_button.clicked.connect(self.import_requested.emit)
+        # 「名单管理」菜单（2.9.27）：收纳影响范围更大的两个操作——按钮本
+        # 身不是危险主按钮（次级形态），菜单项文字/省略号表明会先弹确认框。
+        self._manage_menu = QMenu(self)
+        self._delete_batch_action = self._manage_menu.addAction(
+            text.PEOPLE_PAGE_DELETE_BATCH_MENU,
+        )
+        self._delete_batch_action.triggered.connect(self._on_delete_batch_clicked)
+        self._manage_menu.addSeparator()
+        self._clear_all_action = self._manage_menu.addAction(
+            text.PEOPLE_PAGE_CLEAR_ALL_MENU,
+        )
+        self._clear_all_action.triggered.connect(self._on_clear_all_clicked)
+        self._manage_menu_button = QToolButton(self)
+        self._manage_menu_button.setText(text.PEOPLE_PAGE_MANAGE_MENU)
+        self._manage_menu_button.setToolTip(text.PEOPLE_PAGE_MANAGE_MENU_TOOLTIP)
+        self._manage_menu_button.setMenu(self._manage_menu)
+        self._manage_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._manage_menu_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextOnly,
+        )
+        assign_role(self._manage_menu_button, ROLE_SECONDARY)
         primary_row.addWidget(self._add_button)
         primary_row.addWidget(self._import_button)
         primary_row.addSpacing(_TOOLBAR_GROUP_SPACING)
-        primary_row.addWidget(self._edit_button)
-        primary_row.addWidget(self._move_up_button)
-        primary_row.addWidget(self._move_down_button)
+        primary_row.addWidget(self._manage_menu_button)
         primary_row.addStretch()
         layout.addLayout(primary_row)
 
-        danger_row = QHBoxLayout()
-        self._delete_button = QPushButton(text.PEOPLE_PAGE_DELETE_BUTTON, self)
+        # 选区操作栏（2.9.27）：仅有选中人员时显示——数量文案、编辑、排序
+        # 与删除所选全部由选区唯一驱动（选择模型仍是唯一语义源）。
+        self._selection_bar = QWidget(self)
+        selection_layout = QHBoxLayout(self._selection_bar)
+        selection_layout.setContentsMargins(0, 0, 0, 0)
+        selection_layout.setSpacing(8)
+        self._selection_count_label = QLabel("", self._selection_bar)
+        selection_layout.addWidget(self._selection_count_label)
+        selection_layout.addStretch()
+        # 参考图基线（Owner 2026-10-30）：编辑/上移/下移＝浅底描边次级形态。
+        self._edit_button = QPushButton(text.PEOPLE_PAGE_EDIT_BUTTON, self._selection_bar)
+        self._edit_button.clicked.connect(self._on_edit_selected_clicked)
+        assign_role(self._edit_button, ROLE_SECONDARY)
+        self._move_up_button = QPushButton(text.PEOPLE_PAGE_MOVE_UP, self._selection_bar)
+        self._move_up_button.clicked.connect(lambda: self.move_selected(-1))
+        assign_role(self._move_up_button, ROLE_SECONDARY)
+        self._move_down_button = QPushButton(text.PEOPLE_PAGE_MOVE_DOWN, self._selection_bar)
+        self._move_down_button.clicked.connect(lambda: self.move_selected(1))
+        assign_role(self._move_down_button, ROLE_SECONDARY)
+        self._delete_button = QPushButton(text.PEOPLE_PAGE_DELETE_BASE, self._selection_bar)
         self._delete_button.clicked.connect(self._on_delete_clicked)
         assign_role(self._delete_button, ROLE_DANGER)
-        self._delete_batch_button = QPushButton(text.PEOPLE_PAGE_DELETE_BATCH_BUTTON, self)
-        self._delete_batch_button.clicked.connect(self._on_delete_batch_clicked)
-        assign_role(self._delete_batch_button, ROLE_DANGER)
-        self._clear_all_button = QPushButton(text.PEOPLE_PAGE_CLEAR_ALL_BUTTON, self)
-        self._clear_all_button.clicked.connect(self._on_clear_all_clicked)
-        assign_role(self._clear_all_button, ROLE_DANGER)
         # 实底按钮上的图标取其文字色（Owner 2026-10-31：红图标在实底上不可辨）。
         assign_button_icon(self._delete_button, "delete", token("pa-danger-text"))
-        danger_row.addWidget(self._delete_button)
-        danger_row.addWidget(self._delete_batch_button)
-        danger_row.addWidget(self._clear_all_button)
-        danger_row.addStretch()
-        layout.addLayout(danger_row)
+        assign_button_icon(self._edit_button, "edit", token("pa-text-secondary"))
+        assign_button_icon(self._move_up_button, "up", token("pa-text-secondary"))
+        assign_button_icon(self._move_down_button, "down", token("pa-text-secondary"))
+        selection_layout.addWidget(self._edit_button)
+        selection_layout.addWidget(self._move_up_button)
+        selection_layout.addWidget(self._move_down_button)
+        selection_layout.addWidget(self._delete_button)
+        self._selection_bar.setVisible(False)  # 无选区隐藏（_render_action_state 驱动）
+        layout.addWidget(self._selection_bar)
 
         body_row = QHBoxLayout()
         self._table = _ReorderableTable(self)
@@ -864,10 +897,13 @@ class PeopleAdminPage(QWidget):
         return text.PEOPLE_PAGE_MATCH_STATUS_UNMATCHED
 
     def _render_action_state(self) -> None:
-        """Re-render button/drag availability from the current selection.
+        """Re-render all action surfaces from the current selection.
 
-        P11（D5-A）：上移/下移/编辑仅在**恰选中 1 行**时可用；「删除所选」
-        对 1..n 行可用；拖拽重排与多选互斥——选中数 > 1 时关闭。
+        2.9.27 操作层级：选区操作栏（数量文案/编辑/上移/下移/删除所选）仅
+        在**有选中人员**时显示，数量与启用状态由选区唯一驱动；编辑与移动
+        仅恰选中 1 行，删除所选对 1..n 行可用；拖拽重排与多选互斥。忙碌
+        覆盖全部写操作（含「名单管理」菜单按钮与两个菜单项）。菜单项按各
+        自影响范围置灰：无可删除批次 → 批次删除禁用；名单为空 → 清空禁用。
         Owner 2026-10-31 推翻 2026-10-28 只读裁决：全部批次视图同样可调序
         （拖拽与移动按钮随选区启用，语义＝全库名单顺序）。
         """
@@ -877,16 +913,26 @@ class PeopleAdminPage(QWidget):
         index = rows[0] if single else -1
         last_index = self._table.rowCount() - 1
         reorderable = single and mutable
+        # 常用操作栏（忙碌门控覆盖全部写入口）。
         self._add_button.setEnabled(mutable)
         self._import_button.setEnabled(mutable)
+        self._manage_menu_button.setEnabled(mutable)
+        self._delete_batch_action.setEnabled(mutable and bool(self._batches))
+        self._clear_all_action.setEnabled(mutable and bool(self._rows))
+        # 选区操作栏：无选区整体隐藏；显示时数量/按钮随选区联动。
+        self._selection_bar.setVisible(bool(rows))
+        if rows:
+            self._selection_count_label.setText(
+                text.PEOPLE_PAGE_SELECTION_COUNT.format(count=len(rows)),
+            )
+            # 删除数量只在有选区时改写（0 行时按钮在隐藏栏内，不显示无效文案）。
+            self._delete_button.setText(
+                text.PEOPLE_PAGE_DELETE_SELECTED.format(count=len(rows)),
+            )
+        self._edit_button.setEnabled(mutable and single and self._selected_person() is not None)
         self._move_up_button.setEnabled(reorderable and index > 0)
         self._move_down_button.setEnabled(reorderable and 0 <= index < last_index)
-        self._edit_button.setEnabled(mutable and single and self._selected_person() is not None)
         self._delete_button.setEnabled(mutable and bool(rows))
-        # Owner 2026-10-31：两个批量危险入口平铺后按各自可用性置灰（原更多
-        # 菜单的门＝有批次或选区任一）。
-        self._delete_batch_button.setEnabled(mutable and bool(self._batches))
-        self._clear_all_button.setEnabled(mutable and bool(self._rows))
         self._table.setDragEnabled(mutable and len(rows) <= 1)
         self._sync_check_marks(rows)
         self._sync_header_check_state()

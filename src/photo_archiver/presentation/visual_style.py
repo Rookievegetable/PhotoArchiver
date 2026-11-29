@@ -1025,6 +1025,10 @@ QMenu::item:selected {
     background-color: ${pa-accent-soft};
     color: ${pa-text-primary};
 }
+QMenu::item:disabled {
+    color: ${pa-text-secondary};
+    background: transparent;
+}
 QMenu::separator {
     height: 1px;
     background-color: ${pa-border};

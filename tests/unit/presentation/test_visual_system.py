@@ -1295,11 +1295,13 @@ def test_dash_image_url_renders_white_dash() -> None:
 
 
 def test_menu_and_tooltip_rules_declared() -> None:
-    """QMenu/QToolTip 基础 surface/border/text 在双主题模板中声明。"""
+    """QMenu/QToolTip 基础 surface/border/text 在双主题模板中声明（2.9.27：
+    名单管理菜单的禁用项须可辨——次要文字色，不依赖颜色承载语义）。"""
     for theme in (THEME_LIGHT, THEME_DARK):
         qss = build_stylesheet(theme)
         assert "QMenu {" in qss
         assert "QMenu::item:selected" in qss
+        assert "QMenu::item:disabled" in qss
         assert "QToolTip {" in qss
 
 

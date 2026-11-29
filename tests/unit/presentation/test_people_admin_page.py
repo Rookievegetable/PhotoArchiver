@@ -1382,16 +1382,17 @@ def test_stats_card_keeps_empty_state_visibility_semantics(
 
 
 def _toolbar_layouts(page) -> tuple[QHBoxLayout | None, QHBoxLayout | None]:
-    """Return (primary_row, danger_row) toolbar layouts of the roster tab.
+    """Return (primary_row, selection_row) layouts of the roster tab.
 
-    工具两行是名单页布局的直接子布局——遍历页内每个 widget 布局的子布局
-    定位（聚类卡移入第二页后工具行不再挂在页面顶层布局下）。
+    2.9.27 操作层级：常用操作栏与选区操作栏是名单页布局的直接子布局——
+    遍历页内每个 widget 布局的子布局定位。
     """
     layouts = []
     for widget in [page, *page.findChildren(QWidget)]:
         lay = widget.layout()
         if lay is None:
             continue
+        layouts.append(lay)  # 2.9.27：选区栏是挂自身 layout 的 QWidget 容器
         for index in range(lay.count()):
             item = lay.itemAt(index)
             if item is not None and item.layout() is not None:
@@ -1399,55 +1400,63 @@ def _toolbar_layouts(page) -> tuple[QHBoxLayout | None, QHBoxLayout | None]:
     primary = next(
         (lay for lay in layouts if lay.indexOf(page._add_button) >= 0), None,
     )
-    danger = next(
+    selection = next(
         (lay for lay in layouts if lay.indexOf(page._delete_button) >= 0), None,
     )
-    return primary, danger
+    return primary, selection
 
 
-def test_toolbar_rows_preserve_order_and_roles(populated) -> None:
-    """阶段 2：工具栏固定两行——第一行＝添加(primary)｜导入(secondary)｜
-    编辑/上移/下移(secondary)；第二行＝删除所选/按批次删除/清空所有人员
-    三个 danger 平铺（styleRole=danger＝实底红，样式链零变化）；
-    按钮角色赋值与处理器/确认对话框链零变化，无更多菜单/自研 FlowLayout。"""
+def test_action_hierarchy_layout_and_roles(populated) -> None:
+    """2.9.27 操作层级契约：常用栏＝新增(primary)｜导入(secondary)｜名单
+    管理(secondary 菜单钮，非红色主按钮)；选区栏＝编辑/上移/下移(secondary)
+    ＋删除所选(danger，随选区)；「删除导入批次……」「清空全部人员……」收
+    纳进菜单（分隔线分组），不再有常驻 danger 平铺按钮。"""
     page, _, _ = populated
-    primary, danger = _toolbar_layouts(page)
-    assert primary is not None and danger is not None
-    row1 = (
-        page._add_button, page._import_button, page._edit_button,
-        page._move_up_button, page._move_down_button,
-    )
-    roles1 = (
-        ROLE_PRIMARY, ROLE_SECONDARY, ROLE_SECONDARY, ROLE_SECONDARY,
-        ROLE_SECONDARY,
-    )
-    row2 = (
-        page._delete_button, page._delete_batch_button, page._clear_all_button,
-    )
-    indices1 = [primary.indexOf(button) for button in row1]
-    assert indices1 == sorted(indices1)  # 第一行按钮顺序不变
-    for button, role in zip(row1, roles1, strict=True):
+    primary, selection = _toolbar_layouts(page)
+    assert primary is not None and selection is not None
+    # 常用操作栏：新增 / 导入 / 名单管理，顺序与角色。
+    primary_row = (page._add_button, page._import_button, page._manage_menu_button)
+    primary_roles = (ROLE_PRIMARY, ROLE_SECONDARY, ROLE_SECONDARY)
+    indices = [primary.indexOf(button) for button in primary_row]
+    assert indices == sorted(indices)
+    for button, role in zip(primary_row, primary_roles, strict=True):
         assert primary.indexOf(button) >= 0
-        assert danger.indexOf(button) < 0  # 不在第二行
         assert button_role(button) == role
-    indices2 = [danger.indexOf(button) for button in row2]
-    assert indices2 == sorted(indices2)  # 第二行平铺顺序不变
-    for button in row2:
-        assert danger.indexOf(button) >= 0
-        assert primary.indexOf(button) < 0  # 不在第一行
-        assert button_role(button) == ROLE_DANGER
-    assert not hasattr(page, "_more_button")
-    # 两行布局各自以 stretch 收尾（第一行含一组组间距）。
+    # 选区操作栏：编辑 / 上移 / 下移 / 删除所选，删除保持 danger。
+    selection_row = (
+        page._edit_button, page._move_up_button,
+        page._move_down_button, page._delete_button,
+    )
+    selection_roles = (
+        ROLE_SECONDARY, ROLE_SECONDARY, ROLE_SECONDARY, ROLE_DANGER,
+    )
+    indices = [selection.indexOf(button) for button in selection_row]
+    assert indices == sorted(indices)
+    for button, role in zip(selection_row, selection_roles, strict=True):
+        assert selection.indexOf(button) >= 0
+        assert primary.indexOf(button) < 0  # 不在常用栏
+        assert button_role(button) == role
+    # 旧的三常驻 danger 按钮退役（批次删除/清空进菜单）。
+    assert not hasattr(page, "_delete_batch_button")
+    assert not hasattr(page, "_clear_all_button")
+    # 菜单结构：删除导入批次…… ｜ 分隔线 ｜ 清空全部人员……
+    actions = page._manage_menu.actions()
+    assert actions[0] is page._delete_batch_action
+    assert actions[0].text() == text.PEOPLE_PAGE_DELETE_BATCH_MENU
+    assert actions[1].isSeparator()
+    assert actions[2] is page._clear_all_action
+    assert actions[2].text() == text.PEOPLE_PAGE_CLEAR_ALL_MENU
+    assert page._manage_menu_button.text() == text.PEOPLE_PAGE_MANAGE_MENU
     spacers1 = [
         item for item in (primary.itemAt(i) for i in range(primary.count()))
         if item is not None and item.spacerItem() is not None
     ]
     spacers2 = [
-        item for item in (danger.itemAt(i) for i in range(danger.count()))
+        item for item in (selection.itemAt(i) for i in range(selection.count()))
         if item is not None and item.spacerItem() is not None
     ]
     assert len(spacers1) == 2  # 组间距＋末尾 stretch
-    assert len(spacers2) == 1  # 末尾 stretch
+    assert len(spacers2) == 1  # 选区栏末尾 stretch
 
 
 def test_header_check_selects_and_clears_all_rows(populated) -> None:
@@ -1623,13 +1632,16 @@ def test_window_busy_disables_page_local_mutations(populated) -> None:
     assert not page._import_button.isEnabled()
     assert not page._edit_button.isEnabled()
     assert not page._delete_button.isEnabled()
-    assert not page._delete_batch_button.isEnabled()
-    assert not page._clear_all_button.isEnabled()
+    # 2.9.27：忙碌覆盖「名单管理」菜单按钮与两个菜单项（写入口全集）。
+    assert not page._manage_menu_button.isEnabled()
+    assert not page._delete_batch_action.isEnabled()
+    assert not page._clear_all_action.isEnabled()
     assert not page._table.dragEnabled()
 
     page.set_busy(False)
     assert page._add_button.isEnabled()
     assert page._delete_button.isEnabled()
+    assert page._manage_menu_button.isEnabled()
     assert page._table.dragEnabled()
 
 
@@ -1792,3 +1804,129 @@ def test_delete_batch_dialog_preselects_current_batch(populated, monkeypatch, tm
     page._on_delete_batch_clicked()
 
     assert captured.get("preselect_batch_id") == current_batch_id
+
+
+# ── 2.9.27 操作层级：选区操作栏与「名单管理」菜单 ───────────────────────────
+
+
+def test_selection_bar_hidden_without_selection(populated) -> None:
+    """验收：无选中人员时选区操作栏整体隐藏（不占页面空间）。"""
+    page, _, _ = populated
+    assert page._selection_bar.isVisibleTo(page) is False
+    # 选择一行后再清空 → 恢复隐藏。
+    page._table.selectRow(0)
+    assert page._selection_bar.isVisibleTo(page) is True
+    page._table.clearSelection()
+    assert page._selection_bar.isVisibleTo(page) is False
+
+
+def test_selection_bar_single_row_shows_count_and_states(populated) -> None:
+    """单选＝「已选择 1 人」＋「删除所选（1）」；编辑/删除可用。"""
+    page, _, _ = populated
+    page._table.selectRow(1)
+    assert page._selection_bar.isVisibleTo(page) is True
+    assert page._selection_count_label.text() == text.PEOPLE_PAGE_SELECTION_COUNT.format(count=1)
+    assert page._delete_button.text() == text.PEOPLE_PAGE_DELETE_SELECTED.format(count=1)
+    assert page._edit_button.isEnabled()
+    assert page._delete_button.isEnabled()
+
+
+def test_selection_bar_multi_row_count_and_gates(populated) -> None:
+    """多选＝数量正确；编辑与排序禁用；删除所选（N）可用；拖拽关闭。"""
+    page, _, _ = populated
+    page._table.selectRow(0)
+    _select_extra_row(page, 2)  # Ctrl+点击 → 2 行选中（与既有互斥规则同入口）
+    assert page._selection_count_label.text() == text.PEOPLE_PAGE_SELECTION_COUNT.format(count=2)
+    assert page._delete_button.text() == text.PEOPLE_PAGE_DELETE_SELECTED.format(count=2)
+    assert not page._edit_button.isEnabled()
+    assert not page._move_up_button.isEnabled()
+    assert not page._move_down_button.isEnabled()
+    assert page._delete_button.isEnabled()
+    assert not page._table.dragEnabled()  # 多选与拖拽互斥（既有规则）
+
+
+def test_manage_menu_items_disabled_by_scope_and_busy(populated) -> None:
+    """菜单项按影响范围置灰：有批次/有名单才可用；忙碌时菜单按钮与菜单项
+    全部禁用；解除忙碌后恢复。"""
+    page, _, _ = populated
+    assert page._delete_batch_action.isEnabled() is False  # populated 无导入批次
+    assert page._clear_all_action.isEnabled() is True  # 名单非空
+
+    page.set_busy(True)
+    assert not page._manage_menu_button.isEnabled()
+    assert not page._delete_batch_action.isEnabled()
+    assert not page._clear_all_action.isEnabled()
+    page.set_busy(False)
+    assert page._manage_menu_button.isEnabled()
+    assert page._delete_batch_action.isEnabled() is False  # 恢复后仍按范围门控
+    assert page._clear_all_action.isEnabled()
+
+
+def test_manage_menu_empty_roster_disables_clear_all(qtbot, tmp_path: Path) -> None:
+    """空名单 → 「清空全部人员……」禁用（无可清空范围，不静默无响应）。"""
+    manage, list_persons, delete_person, _runs, _results, stats, _ = _services(tmp_path)
+    page = PeopleAdminPage(manage, list_persons, delete_person, stats)
+    qtbot.addWidget(page)
+    assert page._clear_all_action.isEnabled() is False
+    assert page._delete_batch_action.isEnabled() is False
+
+
+def test_manage_menu_batch_action_opens_existing_batch_dialog(
+    populated, monkeypatch, tmp_path: Path,
+) -> None:
+    """菜单项「删除导入批次……」仍走原入口并默认预选当前筛选批次。"""
+    page, _, repositories = populated
+    _import_batch_and_select(page, repositories, tmp_path, [
+        ("批张", "EA1"), ("批李", "EA2"),
+    ], tag="menu-preselect")
+    current_batch_id = page._batch_filter
+    assert current_batch_id is not None
+
+    captured: dict = {}
+    fake_dialog = type("D", (), {"exec": lambda self: 0})()
+
+    def factory(*args, **kwargs):
+        captured.update(kwargs)
+        return fake_dialog
+
+    monkeypatch.setattr(
+        "photo_archiver.presentation.views.people_admin_page.BatchPersonDeletionDialog",
+        factory,
+    )
+
+    page._delete_batch_action.trigger()
+
+    assert captured.get("preselect_batch_id") == current_batch_id
+
+
+def test_manage_menu_clear_action_opens_existing_clear_dialog(populated, monkeypatch) -> None:
+    """菜单项「清空全部人员……」仍走原 ClearAllPeopleDialog（预览＋知悉勾
+    选门槛在对话框自身，行为不回归）。"""
+    page, _, _ = populated
+    captured: dict = {}
+    fake_dialog = type("D", (), {"exec": lambda self: 0})()
+
+    def factory(*args, **kwargs):
+        captured.update(kwargs)
+        return fake_dialog
+
+    monkeypatch.setattr(
+        "photo_archiver.presentation.views.people_admin_page.ClearAllPeopleDialog",
+        factory,
+    )
+
+    page._clear_all_action.trigger()
+
+    assert captured.get("parent") is page  # 原构造链不变（服务对与宿主一致）
+
+
+def test_action_surfaces_are_keyboard_reachable(populated) -> None:
+    """键盘可达：名单管理菜单按钮与选区操作按钮均可聚焦（菜单项经 QMenu
+    键盘导航原生可达）。"""
+    page, _, _ = populated
+    assert page._manage_menu_button.focusPolicy() != Qt.FocusPolicy.NoFocus
+    for button in (
+        page._edit_button, page._move_up_button,
+        page._move_down_button, page._delete_button,
+    ):
+        assert button.focusPolicy() != Qt.FocusPolicy.NoFocus

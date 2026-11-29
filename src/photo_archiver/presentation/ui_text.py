@@ -144,9 +144,16 @@ PEOPLE_PAGE_HINT = (
 )
 PEOPLE_PAGE_ADD_BUTTON = "新增人员"
 PEOPLE_PAGE_EDIT_BUTTON = "编辑"
-PEOPLE_PAGE_DELETE_BUTTON = "删除所选"
 PEOPLE_PAGE_MOVE_UP = "上移"
 PEOPLE_PAGE_MOVE_DOWN = "下移"
+# 2.9.27 操作层级改版：选区操作栏（有选中人员时显示）与「名单管理」菜单。
+PEOPLE_PAGE_SELECTION_COUNT = "已选择 {count} 人"
+PEOPLE_PAGE_DELETE_BASE = "删除所选"
+PEOPLE_PAGE_DELETE_SELECTED = "删除所选（{count}）"
+PEOPLE_PAGE_MANAGE_MENU = "名单管理"
+PEOPLE_PAGE_MANAGE_MENU_TOOLTIP = "影响范围更大的名单维护操作（删除整个导入批次、清空全部人员）。"
+PEOPLE_PAGE_DELETE_BATCH_MENU = "删除导入批次……"
+PEOPLE_PAGE_CLEAR_ALL_MENU = "清空全部人员……"
 PEOPLE_PAGE_BATCH_FILTER_LABEL = "来源批次："
 PEOPLE_PAGE_BATCH_ALL = "全部批次"
 # 批次条目标签经 import_batch_entry_label() 组装（D10：文件名 · 创建时间 ·
@@ -1075,9 +1082,8 @@ PERSON_DELETE_DONE = (
     "嵌入 {embedding_cascade} 条、识别归属置空 {recognition_orphaned} 条）。"
 )
 
-# ---- 按批次删除人员 / 清空全部人员（界面优化 §4.3） ----
-PEOPLE_PAGE_DELETE_BATCH_BUTTON = "按批次删除…"
-PEOPLE_PAGE_CLEAR_ALL_BUTTON = "清空所有人员…"
+# ---- 按批次删除人员 / 清空全部人员（界面优化 §4.3；2.9.27 收纳进
+#      「名单管理」菜单，不再以常驻红色按钮平铺） ----
 BATCH_DELETE_DIALOG_TITLE = "按导入批次删除人员"
 BATCH_DELETE_SELECTOR_LABEL = "选择要删除的导入批次："
 BATCH_DELETE_MEMBERS_LABEL = "该批次当前归属人员（基于执行时点的批次归属）："
