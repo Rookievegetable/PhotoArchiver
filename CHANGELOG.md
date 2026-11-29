@@ -10,6 +10,16 @@ Commit-level history lives in git — this file is the user-facing digest.
 
 ### Added
 
+- **主导航栏改版：五页面入口 + 底部独立设置（Owner 2026-11-29 需求，
+  v2.9.22）**：主窗口侧栏重组为「品牌区（产品名）+ 五个页面导航项 + 底部
+  设置按钮」——导航更名：工作台（原概览）、照片库、人员名单（原人员与
+  分组）、识别与复核（原数据处理中心）、数据工具；页面导航行与页面栈
+  一一对应，工作台下一步引导等程序化跳转同步更新。设置移出导航列表，
+  固定侧栏底部（点击打开原设置对话框：不切页、不改导航选中态；`Ctrl+,`
+  快捷键与任务忙碌置灰语义不变）。侧栏加宽至 200px，导航项高度规范
+  42–46px（YaHei 9pt 实测 44px），新增品牌区、分隔线、悬停/按压/焦点/
+  禁用态样式（沿用集中式 QSS 与主题 Token，深浅色双主题适配）。
+
 - **重启生效设置项的「立即重启/稍后重启」弹窗（Owner 2026-11-25 需求，
   v2.9.21）**：保存设置时，仅当主题、匹配强度、最大工作线程数相对加载
   快照真实变更才弹出重启选择弹窗（列出变更字段标签）；「立即重启」以同一
@@ -254,7 +264,7 @@ investigation concluded with an in-repo fix.
   native calls while the main thread runs the Qt event loop on macOS
   runners, faulting below Python frames. Full record in KNOWN_ISSUES.md;
   upstream issue draft kept at
-  `docs/development/limit006-upstream-issue-draft.md`.
+  `docs/archive/development/limit006-upstream-issue-draft.md`.
 - **CI self-healing**: pytest retries once-per-run SIGSEGV flakes (exit 139)
   up to 3 times on runner environment drift; real assertion failures still
   fail fast. Failed test names and native stacks surface as public

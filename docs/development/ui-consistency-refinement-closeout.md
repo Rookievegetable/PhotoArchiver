@@ -1,5 +1,7 @@
 # 界面一致性优化实施与验收记录
 
+> **状态：实施已收口；真实照片库和物理桌面验收待 Owner**。自动化与合成数据验收不能代替真实环境确认。
+
 > 日期：2026-11-22
 > 分支：`ui/consistency-refinement`
 > 基线：`cb0a6bc`
@@ -128,3 +130,60 @@ PYTHONPATH=src QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q
 - 第 6/7 轮独立复审均为 0 BLOCKING；剩余 NON-BLOCKING 观察主要是旧通用导出集成测试中的死桩/注释漂移与孤儿 `ExportDialog` 模块，可择机清理，不影响当前功能链。
 - 未修改生产数据库、照片原件、导航顺序、终审/归档业务规则或危险确认链。
 - 工作树中原有未跟踪资料、安装包目录与其他文档未纳入上述提交。
+
+## 7. 追加轮（2026-11-29，v2.9.22）：主导航栏改版
+
+Owner 开发方案直接下发执行（范围＝主导航栏及其文案、样式与相关测试；
+不改业务流程、页面内容、数据逻辑）。以下仅记录本轮新增事实，§1–§6 为
+原收口快照，「未修改导航顺序」等表述截至原收口时点。
+
+### 结构与映射
+
+- 侧栏重组为容器 `QWidget#NavSidebar`（WA_StyledBackground + 固定宽 200px）：
+  品牌区 `QLabel#NavBrand`（产品名 PhotoArchiver）→ 五个页面导航项
+  （`QListWidget#NavRail`，stretch=1 吃满剩余高度）→ `QFrame#NavDivider`
+  分隔线 → 底部设置按钮 `QToolButton#NavSettingsButton`。
+- 导航行与页面栈一一对应（行号即栈索引，`_NAV_ROW_TO_PAGE` 恒等映射 +
+  `_PAGE_WORKBENCH/_PAGE_PHOTO_LIBRARY/_PAGE_PEOPLE_ROSTER/
+  _PAGE_RECOGNITION_REVIEW/_PAGE_DATA_TOOLS` 页面常量单源）；页面栈索引
+  0–4 不变。设置不再是导航行：旧回弹机制 `_snap_nav_to_page` 撤除。
+- 导航更名（仅文案，不改页面）：工作台（原概览）/ 照片库 / 人员名单（原
+  人员与分组）/ 识别与复核（原数据处理中心）/ 数据工具；ui_text 常量
+  `NAV_WORKBENCH/NAV_PEOPLE_ROSTER/NAV_RECOGNITION_REVIEW` 换名换值，
+  `NAV_PHOTO_LIBRARY/NAV_DATA_TOOLS/NAV_SETTINGS` 保持。
+
+### 设置入口
+
+- 底部按钮经 `defaultAction` 镜像既有 `_settings_action`：点击即触发该
+  动作（原 `@_exclusive` 准入 + `_open_settings_dialog` 链零变化），
+  忙碌置灰随动作联动（`_conflicting_actions` 语义不变）；`Ctrl+,` 保留。
+- 点击不切页、不改导航选中态（导航列表选中原页面行）。
+
+### 样式
+
+- 背景与右边框自 rail 上移到容器（rail 透明）；`QLabel#NavBrand`、
+  `QFrame#NavDivider`、`QToolButton#NavSettingsButton`（hover/pressed/
+  focus/disabled 四态）全部入集中式 QSS，Token 双主题适配。
+- 导航项垂直 padding 用 `pa-space-1`：YaHei UI 9pt 行高显著高于 Segoe，
+  12px 实测 58px 超规范带、4px 实测 42px（离屏探针逐档实测）；真机实测
+  44px，落在 42–46px 规范带内。
+- 几何探针（真机字体）实证：侧栏 200px、条目 44px × 5、rail 吃满剩余
+  高度（不加 stretch 时 rail 仅 192px 会裁切第五项——旧布局 rail 直挂
+  QHBoxLayout 天然占满，VBox 容器需显式 stretch）、设置按钮贴底。
+- rail 图标升级 16px（`setIconSize(16,16)`），设置动作补 Fluent settings
+  图标（字体缺失降级纯文字）。
+
+### 测试
+
+- `test_main_window_navigation.py`：五页面标签/恒等映射/键盘导航重写；
+  设置三项新测试（点击不切页不改选中态、defaultAction 镜像 + 忙碌置灰、
+  键盘空格触发）；侧栏结构测试（品牌区/分隔线/底部几何/rail 宽 200/恰
+  五行）；`test_longest_navigation_label_fits_rail_content_width` 改用
+  `NAV_RECOGNITION_REVIEW`（识别与复核为最长五字标签）。
+- 旧行号引用同步：照片库页 `setCurrentRow(2)`→`1`（workspace_state/
+  photo_library_page/photo_thumbnail_rendering/visual_system），人员页
+  `setCurrentRow(1)`→`2`（cluster_ui_wiring/excel_import_ui_closed_loop）；
+  `currentRow()==3`（识别与复核行）两处不变。全项目已无
+  `NAV_OVERVIEW/NAV_PEOPLE/NAV_DATA_PROCESSING/_snap_nav_to_page` 残留。
+- 版本三处同步：pyproject 2.9.22 + `APP_VERSION` + 冒烟窗口标题断言。
+
