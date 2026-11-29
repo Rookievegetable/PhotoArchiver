@@ -1,9 +1,10 @@
 """Batch 3 navigation, overview CTA and persistent task panel (no workers).
 
-Information-architecture acceptance: six navigation entries (stage B adds
-人员与分组; 2.9.16 replaces the review center with the data-processing
-center), page stack, settings trigger row, data-tools page hosting the
-maintenance actions, and a task panel that stays visible on every page.
+Information-architecture acceptance: five page navigation entries
+（2.9.16 replaces the review center with the data-processing center;
+2.9.22 主导航栏改版：五页面入口 + 侧栏底部独立设置按钮，导航行与页面
+栈一一对应）, page stack, settings bottom entry, data-tools page hosting
+the maintenance actions, and a task panel that stays visible on every page.
 """
 
 from dataclasses import replace
@@ -261,16 +262,16 @@ def test_people_page_import_button_routes_through_the_real_file_picker(
 
 
 def test_navigation_switches_between_the_five_pages(nav) -> None:
-    """导航调序（Owner 2026-10-30）：行 1＝人员与分组、行 2＝照片库；
-    页面栈索引不变（人员页仍在栈位 2、照片库在栈位 1）。"""
+    """2.9.22 主导航栏改版：导航行与页面栈一一对应（行号即栈索引）；
+    页面栈索引保持 0 工作台 / 1 照片库 / 2 人员名单 / 3 识别与复核 / 4 数据工具。"""
     window = nav.window
-    assert window._pages.currentIndex() == 0  # 概览是首页
+    assert window._pages.currentIndex() == 0  # 工作台是首页
     window._nav_list.setCurrentRow(1)
-    assert window._pages.currentIndex() == 2  # 人员与分组（阶段 B 新页）
-    window._nav_list.setCurrentRow(2)
     assert window._pages.currentIndex() == 1  # 照片库
+    window._nav_list.setCurrentRow(2)
+    assert window._pages.currentIndex() == 2  # 人员名单（阶段 B 新页）
     window._nav_list.setCurrentRow(3)
-    assert window._pages.currentIndex() == 3  # 数据处理中心（2.9.16 替代审核中心）
+    assert window._pages.currentIndex() == 3  # 识别与复核（2.9.16 替代审核中心）
     window._nav_list.setCurrentRow(4)
     assert window._pages.currentIndex() == 4  # 数据工具
     window._nav_list.setCurrentRow(0)
@@ -304,14 +305,14 @@ def test_navigation_supports_keyboard_focus_and_arrow_selection(nav, qtbot) -> N
     qtbot.keyClick(window._nav_list, Qt.Key.Key_Down)
 
     assert window._nav_list.currentRow() == 1
-    assert window._pages.currentIndex() == 2
+    assert window._pages.currentIndex() == 1
 
 
 def test_longest_navigation_label_fits_rail_content_width(nav) -> None:
     window = nav.window
     metrics = QFontMetrics(window._nav_list.font())
     required = (
-        metrics.horizontalAdvance(text.NAV_DATA_PROCESSING)
+        metrics.horizontalAdvance(text.NAV_RECOGNITION_REVIEW)
         + window._nav_list.iconSize().width()
         + 48  # 图标间距、QSS padding/margin 与选中左缘
     )
@@ -319,8 +320,8 @@ def test_longest_navigation_label_fits_rail_content_width(nav) -> None:
 
 
 def test_review_next_step_routes_to_data_processing_center(nav) -> None:
-    """Owner 2026-11-22（迁移主线·阶段 2）：「review」下一步直达数据处理
-    中心（聚类与终审所在页，导航行 3）。"""
+    """Owner 2026-11-22（迁移主线·阶段 2）：「review」下一步直达识别与复核
+    （聚类与终审所在页，导航行 3＝页面栈 3）。"""
     window = nav.window
 
     window._show_data_processing()
@@ -430,24 +431,86 @@ def test_data_processing_nav_renders_confirmed_cluster_over_real_controller(nav)
     assert page._views.currentIndex() == 0
 
 
-def test_settings_nav_opens_dialog_and_snaps_back(nav, monkeypatch) -> None:
+def test_settings_button_opens_dialog_without_leaving_the_page(nav, monkeypatch) -> None:
+    """2.9.22 主导航栏改版：设置＝侧栏底部按钮——点击打开原设置对话框，
+    不切页、不改变导航选中态；对话框返回后仍刷新工作区快照。"""
     exec_mock = Mock(return_value=1)
     monkeypatch.setattr(
         module, "SettingsDialog", lambda *args: SimpleNamespace(exec=exec_mock),
     )
     window = nav.window
-    window._nav_list.setCurrentRow(5)
+    window._nav_list.setCurrentRow(2)  # 先切到人员名单页再点设置
+    nav.query.reset_mock()
+
+    window._settings_button.click()
+
     exec_mock.assert_called_once()
-    assert window._pages.currentIndex() == 0
-    assert window._nav_list.currentRow() == 0
+    assert window._pages.currentIndex() == 2  # 停留在原页面
+    assert window._nav_list.currentRow() == 2  # 选中态不变
     nav.query.assert_called_with(nav.root)  # 对话框返回后刷新快照
+
+
+def test_settings_button_mirrors_the_settings_action(nav) -> None:
+    """设置按钮经 defaultAction 镜像既有 _settings_action：动作文本/快捷键/
+    忙碌置灰语义全部保留（Ctrl+, 仍挂在窗口）。"""
+    from PySide6.QtGui import QKeySequence
+
+    window = nav.window
+    assert window._settings_button.defaultAction() is window._settings_action
+    assert window._settings_action.text() == text.ACTION_SETTINGS
+    assert window._settings_action.shortcut() == QKeySequence("Ctrl+,")
+    assert window._settings_button.accessibleName() == text.ACTION_SETTINGS
+    # 忙碌置灰随动作联动（动作在 _conflicting_actions 集内）。
+    reservation = window._task_coordinator.reserve("扫描")
+    window._on_task_state_changed()
+    assert not window._settings_action.isEnabled()
+    assert not window._settings_button.isEnabled()
+    window._task_coordinator.release(reservation)
+    window._on_task_state_changed()
+    assert window._settings_button.isEnabled()
+
+
+def test_settings_button_opens_dialog_via_keyboard(nav, qtbot, monkeypatch) -> None:
+    """键盘可达：Tab/焦点后按空格触发设置按钮（焦点态由全局 QToolButton:focus
+    焦点环承担）。"""
+    exec_mock = Mock(return_value=1)
+    monkeypatch.setattr(
+        module, "SettingsDialog", lambda *args: SimpleNamespace(exec=exec_mock),
+    )
+    window = nav.window
+    window._settings_button.setFocus()
+    qtbot.keyClick(window._settings_button, Qt.Key.Key_Space)
+    exec_mock.assert_called_once()
+
+
+def test_sidebar_hosts_brand_and_bottom_settings_entry(nav) -> None:
+    """2.9.22 侧栏结构：品牌区在顶、五个页面导航项居中、设置按钮固定底部
+    （几何上低于导航 rail），rail 宽 200px；导航列表恰五行（设置不再是行）。"""
+    from PySide6.QtWidgets import QFrame, QLabel
+
+    window = nav.window
+    sidebar = window._nav_list.parentWidget()
+    assert sidebar.objectName() == "NavSidebar"
+    brands = [
+        label for label in sidebar.findChildren(QLabel)
+        if label.objectName() == "NavBrand"
+    ]
+    assert [label.text() for label in brands] == [text.NAV_BRAND]
+    assert brands[0].y() < window._nav_list.y()  # 品牌区在导航之上
+    assert window._nav_list.count() == 5
+    button = window._settings_button
+    assert button.objectName() == "NavSettingsButton"
+    assert button.parentWidget() is sidebar
+    assert button.y() > window._nav_list.y() + window._nav_list.height()  # 底部
+    assert sidebar.findChildren(QFrame, "NavDivider")  # 分隔线区分工具入口
+    assert window._nav_list.width() == 200
 
 
 def test_task_panel_is_quiet_when_idle_and_expands_for_work(nav) -> None:
     window = nav.window
     cancel_button = window.findChild(QToolButton, "CancelTask")
     assert cancel_button is not None
-    for row in (0, 1, 2, 3, 4, 0):  # 设置行是触发式导航项
+    for row in (0, 1, 2, 3, 4, 0):  # 五个页面行（设置已是侧栏底部按钮）
         window._nav_list.setCurrentRow(row)
         assert window._status.isVisible()
         assert not window._progress.isVisible()
@@ -476,12 +539,12 @@ def test_busy_disables_data_tools_and_overview_cta_then_restores(nav) -> None:
     assert window._overview_page._primary_button.isEnabled()
 
 
-def test_nav_entries_carry_the_six_labels(nav) -> None:
+def test_nav_entries_carry_the_five_page_labels(nav) -> None:
     window = nav.window
     labels = [window._nav_list.item(row).text() for row in range(window._nav_list.count())]
-    # Owner 2026-10-30：照片库/人员与分组位置调换；2.9.16 行 3＝数据处理中心。
+    # 2.9.22 主导航栏改版：导航行与页面栈一一对应；设置已拆至侧栏底部按钮。
     assert labels == [
-        text.NAV_OVERVIEW, text.NAV_PEOPLE, text.NAV_PHOTO_LIBRARY,
-        text.NAV_DATA_PROCESSING, text.NAV_DATA_TOOLS, text.NAV_SETTINGS,
+        text.NAV_WORKBENCH, text.NAV_PHOTO_LIBRARY, text.NAV_PEOPLE_ROSTER,
+        text.NAV_RECOGNITION_REVIEW, text.NAV_DATA_TOOLS,
     ]
 

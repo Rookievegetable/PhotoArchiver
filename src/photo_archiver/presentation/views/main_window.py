@@ -1,12 +1,12 @@
 """Main application window — Batch 3 flow-driven workbench.
 
-Layout: left navigation (overview / photo library / data processing
-center / data tools / settings) beside a QStackedWidget of reusable
-pages; a window-level plugin toolbar keeps plugin actions visible on
-every page, and the status bar keeps the task panel (progress, message,
-cancel) permanently visible. Maintenance entries (export, duplicate
-detection, person deletion) live on the data-tools page; settings is a
-navigation entry.
+Layout: left sidebar (brand header / five page navigation entries /
+bottom settings button) beside a QStackedWidget of reusable pages; a
+window-level plugin toolbar keeps plugin actions visible on every page,
+and the status bar keeps the task panel (progress, message, cancel)
+permanently visible. Maintenance entries (export, duplicate detection,
+person deletion) live on the data-tools page; settings opens its dialog
+from the sidebar bottom without leaving the current page.
 
 每个页面动作接对应 controller，长耗时走 QtWorkerExecutor，短耗时
 （已终审簇查询、archive preview）同步调。所有动作经
@@ -172,7 +172,11 @@ from photo_archiver.presentation.views.photo_list_delegate import PhotoThumbnail
 from photo_archiver.presentation.views.photo_detail_dialog import PhotoDetailDialog
 from photo_archiver.presentation.visual_style import (
     ACTION_CARD_OBJECT_NAME,
+    NAV_BRAND_OBJECT_NAME,
+    NAV_DIVIDER_OBJECT_NAME,
     NAV_RAIL_OBJECT_NAME,
+    NAV_SETTINGS_BUTTON_OBJECT_NAME,
+    NAV_SIDEBAR_OBJECT_NAME,
     ROLE_DANGER,
     ROLE_PRIMARY,
     ROLE_SECONDARY,
@@ -210,22 +214,35 @@ DEFAULT_WINDOW_WIDTH = 1200
 DEFAULT_WINDOW_HEIGHT = 800
 _PROGRESS_RESOLUTION = 100
 
-# 导航行 ↔ 页面映射（Owner 2026-10-30：导航栏 照片库/人员与分组 位置调换）：
-# 导航行 0 概览 / 1 人员与分组 / 2 照片库 / 3 数据处理中心 / 4 数据工具；
-# 页面栈索引保持 0 概览 / 1 照片库 / 2 人员与分组 / 3 数据处理中心 / 4 数据工具
-# （页面索引与测试/装配引用解耦于导航顺序调整）。
-# 2.9.16（Owner 2026-11-03）：行 3 审核中心 → 数据处理中心（审批队列整体
-# 移除，页面承载已终审簇树形文件夹 + 按簇导出）；行 5（设置）仍是触发式
-# 导航项（打开模态对话框，不切页）。
-_NAV_ROW_TO_PAGE = {0: 0, 1: 2, 2: 1, 3: 3, 4: 4}
+# 页面栈索引（SSOT）：0 工作台（概览）/ 1 照片库 / 2 人员名单 / 3 识别与复核
+# （数据处理中心）/ 4 数据工具。2.9.16（Owner 2026-11-03）行 3 审核中心退役
+# → 数据处理中心；2.9.22（Owner 主导航栏改版）侧栏重组为「品牌区 + 五个
+# 页面导航项 + 底部独立设置按钮」——页面导航行与页面栈一一对应（行号即
+# 栈索引），设置不再是导航行（按钮触发既有 _settings_action，不切页）。
+# 程序化跳转一律引用这些常量，不再散落数字行号。
+_PAGE_WORKBENCH = 0
+_PAGE_PHOTO_LIBRARY = 1
+_PAGE_PEOPLE_ROSTER = 2
+_PAGE_RECOGNITION_REVIEW = 3
+_PAGE_DATA_TOOLS = 4
+# 导航行 ↔ 页面映射（集中定义；当前恒等，页面顺序调整时只改此处）。
+_NAV_ROW_TO_PAGE = {
+    _PAGE_WORKBENCH: _PAGE_WORKBENCH,
+    _PAGE_PHOTO_LIBRARY: _PAGE_PHOTO_LIBRARY,
+    _PAGE_PEOPLE_ROSTER: _PAGE_PEOPLE_ROSTER,
+    _PAGE_RECOGNITION_REVIEW: _PAGE_RECOGNITION_REVIEW,
+    _PAGE_DATA_TOOLS: _PAGE_DATA_TOOLS,
+}
 _PAGE_TO_NAV_ROW = {page: row for row, page in _NAV_ROW_TO_PAGE.items()}
 _NAV_LABELS = (
-    text.NAV_OVERVIEW, text.NAV_PEOPLE, text.NAV_PHOTO_LIBRARY,
-    text.NAV_DATA_PROCESSING, text.NAV_DATA_TOOLS, text.NAV_SETTINGS,
+    text.NAV_WORKBENCH, text.NAV_PHOTO_LIBRARY, text.NAV_PEOPLE_ROSTER,
+    text.NAV_RECOGNITION_REVIEW, text.NAV_DATA_TOOLS,
 )
 # 参考图导航 rail 图标（Owner 2026-10-30 裁决：DEC-10=A 按图推翻）；
 # Fluent 系统图标字体离线渲染，缺失时优雅降级为纯文字（visual_style）。
-_NAV_ICON_NAMES = ("home", "people", "photo", "folder", "data", "settings")
+_NAV_ICON_NAMES = ("home", "photo", "people", "folder", "data")
+# 侧栏宽度：品牌区 + 五字导航（识别与复核）在 100–150% 缩放均不裁切。
+_NAV_RAIL_WIDTH = 200
 
 
 def _exclusive(label: str) -> Callable:
@@ -358,8 +375,8 @@ class MainWindow(QMainWindow):
         Instances stay on ``self`` so tests and pages address stable handles;
         the five primary flow actions land on the window-level ``Main``
         toolbar, maintenance actions on the data-tools page, delete-selection
-        on the photo-library page, settings on the navigation, and cancel in
-        the status bar (Batch 3 information architecture).
+        on the photo-library page, settings on the sidebar bottom, and cancel
+        in the status bar (Batch 3 information architecture).
         """
         # 流程序主操作：导入 → 扫描（登记+特征） → 审核 → 归档。
         # 任务书 D1：识别并入扫描，「运行人脸识别」主入口移除；全库重分析
@@ -384,10 +401,15 @@ class MainWindow(QMainWindow):
         # 照片库选择态操作（照片库页）。
         self._delete_photos_action = QAction(ACTION_DELETE_PHOTOS, self)
         self._delete_photos_action.triggered.connect(self._on_delete_photos_clicked)
-        # 设置（导航项触发；保留 Ctrl+, 快捷键，需挂到窗口）。
+        # 设置（2.9.22：侧栏底部按钮触发；保留 Ctrl+, 快捷键，需挂到窗口）。
         self._settings_action = QAction(ACTION_SETTINGS, self)
         self._settings_action.setShortcut(QKeySequence("Ctrl+,"))
         self._settings_action.triggered.connect(self._on_settings_clicked)
+        # 图标挂到动作——侧栏底部按钮经 defaultAction 自动获得（字体缺失时
+        # 优雅降级为纯文字）。
+        self._settings_action.setIcon(
+            fluent_icon("settings", token("pa-text-secondary")),
+        )
         self.addAction(self._settings_action)
         # 取消（状态栏常驻按钮持有）。
         self._cancel_action = QAction(ACTION_CANCEL_TASK, self)
@@ -529,10 +551,33 @@ class MainWindow(QMainWindow):
         # noop → 不渲染（_add_plugin_actions 已按 id 路由，不应走到）
 
     def _build_central(self) -> None:
-        """Assemble the left navigation and the four stacked pages."""
-        self._nav_list = QListWidget(self)
+        """Assemble the left sidebar and the five stacked pages.
+
+        2.9.22（Owner 主导航栏改版）：侧栏容器自上而下＝品牌区（产品名）
+        + 五个页面导航项 + 弹性留白 + 分隔线 + 底部「设置」按钮。设置按钮
+        经 ``defaultAction`` 镜像既有 ``_settings_action``——点击即触发该
+        动作（打开模态对话框，不切页、不改导航选中态），忙碌置灰随动作
+        联动（_conflicting_actions 语义零变化）。
+        """
+        sidebar = QWidget(self)
+        sidebar.setObjectName(NAV_SIDEBAR_OBJECT_NAME)
+        # WA_StyledBackground：普通 QWidget 需要它能真正涂出 QSS 背景/边框
+        # （与 style_empty_state_card 同一教训）。容器与 rail 同宽固定——
+        # 品牌标签的字形回退字体可能比 rail 更宽，容器宽度必须由布局钉死。
+        sidebar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        sidebar.setFixedWidth(_NAV_RAIL_WIDTH)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(0, 0, 0, 0)
+        sidebar_layout.setSpacing(0)
+
+        brand = QLabel(text.NAV_BRAND, sidebar)
+        brand.setObjectName(NAV_BRAND_OBJECT_NAME)
+        brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sidebar_layout.addWidget(brand)
+
+        self._nav_list = QListWidget(sidebar)
         # 阶段 2 chrome：导航 rail 的 objectName 挂点（QSS 单源选择器
-        # QListWidget#NavRail 用）。仅加 objectName，导航映射/回弹行为不变。
+        # QListWidget#NavRail 用）。仅加 objectName，导航映射/切页行为不变。
         self._nav_list.setObjectName(NAV_RAIL_OBJECT_NAME)
         # 参考图基线（Owner 2026-10-30）：选中项图标用品牌蓝、未选中用次要
         # 文本色——图标按行缓存两套，切换时仅换 QIcon（零导航语义变化）。
@@ -541,18 +586,38 @@ class MainWindow(QMainWindow):
         self._nav_icons_normal: list[object] = []
         self._nav_icons_selected: list[object] = []
         for label, icon_name in zip(_NAV_LABELS, _NAV_ICON_NAMES, strict=True):
-            normal_icon = visual_style.fluent_icon(icon_name, secondary_color)
-            selected_icon = visual_style.fluent_icon(icon_name, accent_color)
+            normal_icon = visual_style.fluent_icon(icon_name, secondary_color, 16)
+            selected_icon = visual_style.fluent_icon(icon_name, accent_color, 16)
             self._nav_icons_normal.append(normal_icon)
             self._nav_icons_selected.append(selected_icon)
             self._nav_list.addItem(QListWidgetItem(normal_icon, label))
-        self._nav_list.setFixedWidth(168)  # 六字导航在 100–150% 缩放均不裁切
+        self._nav_list.setIconSize(QSize(16, 16))
+        self._nav_list.setFixedWidth(_NAV_RAIL_WIDTH)
         # Keyboard navigation stays available. QSS outline:none alone does not
         # suppress the Windows 11 per-item focus rectangle, so the delegate
         # clears State_HasFocus while preserving selection and the list ring.
         self._nav_list.setItemDelegate(_NavigationItemDelegate(self._nav_list))
         self._nav_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._nav_list.currentRowChanged.connect(self._on_nav_changed)
+        # stretch=1：rail 吃满品牌区与底部设置之间的剩余高度（条目顶部对齐）
+        # ——否则 rail 只有 sizeHint 高（≈192px），五个 44px 条目放不下会出
+        # 滚动条/裁切（旧布局 rail 直挂 QHBoxLayout 自然占满整列）。
+        sidebar_layout.addWidget(self._nav_list, 1)
+
+        # 底部独立设置入口（与页面导航留白 + 分隔线区分；工具入口不参与
+        # 页面选中图标逻辑）。
+        divider = QFrame(sidebar)
+        divider.setObjectName(NAV_DIVIDER_OBJECT_NAME)
+        divider.setFrameShape(QFrame.Shape.HLine)
+        sidebar_layout.addWidget(divider)
+        self._settings_button = QToolButton(sidebar)
+        self._settings_button.setObjectName(NAV_SETTINGS_BUTTON_OBJECT_NAME)
+        self._settings_button.setDefaultAction(self._settings_action)
+        self._settings_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon,
+        )
+        self._settings_button.setAccessibleName(ACTION_SETTINGS)
+        sidebar_layout.addWidget(self._settings_button)
 
         self._pages = QStackedWidget(self)
         self._overview_page = OverviewPage(self)
@@ -583,11 +648,11 @@ class MainWindow(QMainWindow):
 
         central = QWidget(self)
         layout = QHBoxLayout(central)
-        layout.addWidget(self._nav_list)
+        layout.addWidget(sidebar)
         layout.addWidget(self._pages, 1)
         self.setCentralWidget(central)
         self._nav_list.setCurrentRow(0)
-        # 参考图基线：首屏（概览）即以品牌蓝图标配色高亮。
+        # 参考图基线：首屏（工作台）即以品牌蓝图标配色高亮。
         self._apply_nav_icons(0)
 
     def _build_photo_library_page(self) -> QWidget:
@@ -982,18 +1047,17 @@ class MainWindow(QMainWindow):
 
     @Slot(int)
     def _on_nav_changed(self, row: int) -> None:
-        """Switch pages for page rows; trigger dialogs for action rows.
+        """Switch pages for the five page navigation rows.
 
-        数据处理中心与设置行：数据处理中心是真实页面（2.9.16 替代审核
-        中心），进入即刷新簇树；设置行仍是触发项——回弹高亮使导航始终
-        镜像可见页面。**先切页后刷新**：页面刷新失败绝不阻断导航本身
-        （2.9.16 实测教训——标签格式化异常曾把用户拦在概览页，导航高亮
-        与可见页面失配）。
+        五行均为页面行（2.9.22：设置已拆出导航，改为侧栏底部按钮）。识别
+        与复核行（数据处理中心页，2.9.16 替代审核中心）进入即刷新簇树。
+        **先切页后刷新**：页面刷新失败绝不阻断导航本身（2.9.16 实测教训
+        ——标签格式化异常曾把用户拦在概览页，导航高亮与可见页面失配）。
         """
         page = _NAV_ROW_TO_PAGE.get(row)
         if page is not None:
             self._pages.setCurrentIndex(page)
-        if row == 3:  # 数据处理中心：进入页面即刷新已终审簇
+        if row == _PAGE_RECOGNITION_REVIEW:
             try:
                 self._data_processing_page.refresh()
             except Exception:  # noqa: BLE001 - 导航边界：刷新失败只报告不阻断
@@ -1001,18 +1065,14 @@ class MainWindow(QMainWindow):
                 self._status_label.setText(
                     self._status_label.text() + " · " + STATUS_REFRESH_FAILED
                 )
-        if row == 5:  # 设置 → 模态对话框
-            self._snap_nav_to_page()
-            self._on_settings_clicked()
-            return
         self._apply_nav_icons(row)
 
     def _apply_nav_icons(self, active_row: int) -> None:
         """Swap each rail item's icon between the gray and accent variants.
 
         参考图基线：选中项＝品牌蓝图标、其余＝次要文本色；纯视觉，导航
-        信号/映射零参与（currentRowChanged 槽尾部调用，blockSignals 场景
-        由 _snap_nav_to_page 自行调用来保持高亮一致）。
+        信号/映射零参与（currentRowChanged 槽尾部调用）。底部设置按钮属
+        工具入口，不参与本选中逻辑。
         """
         icons = self._nav_icons_normal
         selected = self._nav_icons_selected
@@ -1024,22 +1084,13 @@ class MainWindow(QMainWindow):
             if icon is not None:
                 item.setIcon(icon)  # type: ignore[arg-type]
 
-    def _snap_nav_to_page(self) -> None:
-        """Restore the nav selection to the current page row without re-entry."""
-        row = _PAGE_TO_NAV_ROW.get(self._pages.currentIndex())
-        if row is None:
-            return
-        with QSignalBlocker(self._nav_list):
-            self._nav_list.setCurrentRow(row)
-        self._apply_nav_icons(row)
-
     def _show_data_processing(self) -> None:
         """Navigate to the data-processing center（聚类与终审所在页）.
 
         Owner 2026-11-22（聚类与终审迁移主线·阶段 2）：终审动作自人员页
         迁往数据处理中心——概览/工作区「review」下一步改跳本页（导航行 3）。
         """
-        self._nav_list.setCurrentRow(3)
+        self._nav_list.setCurrentRow(_PAGE_RECOGNITION_REVIEW)
 
     @Slot(str)
     def _on_overview_primary(self, action_id: str) -> None:

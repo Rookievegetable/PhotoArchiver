@@ -573,7 +573,7 @@ def library(qtbot, make_sqlite_context, monkeypatch, tmp_path):
     window = MainWindow(context)
     qtbot.addWidget(window)
     window.show()
-    window._nav_list.setCurrentRow(2)  # 照片库页（Owner 2026-10-30 导航调序后行 2）
+    window._nav_list.setCurrentRow(1)  # 照片库页（页面栈 1＝导航行 1）
     return SimpleNamespace(window=window, state=state)
 
 

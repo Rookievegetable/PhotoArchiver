@@ -94,6 +94,11 @@ NAV_OVERLAY_BUTTON_OBJECT_NAME = "NavOverlayButton"
 NAV_POSITION_LABEL_OBJECT_NAME = "NavPositionLabel"
 # 主窗口导航 rail 挂点（阶段 2 chrome：QListWidget#NavRail 选择器）。
 NAV_RAIL_OBJECT_NAME = "NavRail"
+# 2.9.22 主导航栏改版：侧栏容器挂点（品牌区 + 导航 rail + 底部设置按钮）。
+NAV_SIDEBAR_OBJECT_NAME = "NavSidebar"
+NAV_BRAND_OBJECT_NAME = "NavBrand"
+NAV_DIVIDER_OBJECT_NAME = "NavDivider"
+NAV_SETTINGS_BUTTON_OBJECT_NAME = "NavSettingsButton"
 # ── 阶段 1 构建块（P0-4 §1/§2 冻结值）──
 BADGE_OBJECT_NAME = "Badge"
 CARD_OBJECT_NAME = "Card"
@@ -537,15 +542,16 @@ QToolBar#Main::separator {
     margin: 6px 4px;
 }
 QListWidget#NavRail {
-    background-color: ${pa-bg-surface};
+    background-color: transparent;
     border: none;
-    border-right: 1px solid ${pa-border};
 }
 QListWidget#NavRail:focus {
     border: 1px solid palette(Highlight);
 }
 QListWidget#NavRail::item {
-    padding: ${pa-space-2} ${pa-space-3};
+    /* 导航项目标高度 42–46px（2.9.22 规范）：YaHei UI 9pt 行高显著高于
+     * Segoe，垂直 padding 取 pa-space-1 实测恰好 42px（12px 时 58px 超带）。 */
+    padding: ${pa-space-1} ${pa-space-3};
     margin: 2px ${pa-space-2};
     border-radius: ${pa-radius-md};
     outline: none;
@@ -557,6 +563,48 @@ QListWidget#NavRail::item:selected {
     background-color: ${pa-accent-soft};
     color: ${pa-accent-fg};
     border-left: 3px solid ${pa-accent};
+}
+/* 2.9.22 主导航栏改版：侧栏容器（背景与右边框上移到容器，rail 透明）、
+ * 品牌区、底部设置入口（工具入口，不参与页面选中态）。 */
+QWidget#NavSidebar {
+    background-color: ${pa-bg-surface};
+    border-right: 1px solid ${pa-border};
+}
+QLabel#NavBrand {
+    color: ${pa-text-primary};
+    font-size: 15px;
+    font-weight: 600;
+    padding: ${pa-space-4} ${pa-space-3} ${pa-space-3} ${pa-space-3};
+}
+QFrame#NavDivider {
+    border: none;
+    background-color: ${pa-border};
+    max-height: 1px;
+}
+QToolButton#NavSettingsButton {
+    background-color: transparent;
+    color: ${pa-text-secondary};
+    border: none;
+    border-radius: ${pa-radius-md};
+    padding: ${pa-space-3};
+    text-align: left;
+    font-size: ${pa-font-body};
+}
+QToolButton#NavSettingsButton:hover {
+    background-color: rgba(127, 127, 127, 0.18);
+    color: ${pa-text-primary};
+}
+QToolButton#NavSettingsButton:pressed {
+    background-color: ${pa-accent-soft};
+    color: ${pa-accent-fg};
+}
+QToolButton#NavSettingsButton:focus {
+    border: 2px solid palette(Highlight);
+}
+QToolButton#NavSettingsButton:disabled {
+    color: palette(ButtonText);
+    background-color: transparent;
+    border: none;
 }
 QListView#PhotoWall {
     background-color: ${pa-bg-window};

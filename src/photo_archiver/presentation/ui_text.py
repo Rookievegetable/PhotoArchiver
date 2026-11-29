@@ -934,13 +934,15 @@ CLUSTER_DETAIL_IGNORE_DONE = "已{verb}该照片。"
 CLUSTER_DETAIL_IGNORE_SKIPPED = "未变更：{reason}"
 CLUSTER_DETAIL_IGNORE_FAILED = "操作失败：{reason}"
 
-# ---- 主窗口 · 导航（Batch 3 信息架构） ----
-NAV_OVERVIEW = "概览"
+# ---- 主窗口 · 导航（Batch 3 信息架构；2.9.22 主导航栏改版：五页面入口 +
+#      底部独立设置按钮，名称贴近用户任务）----
+NAV_WORKBENCH = "工作台"          # 概览页的导航名
 NAV_PHOTO_LIBRARY = "照片库"
-NAV_PEOPLE = "人员与分组"
-NAV_DATA_PROCESSING = "数据处理中心"
+NAV_PEOPLE_ROSTER = "人员名单"    # 人员与分组页的导航名
+NAV_RECOGNITION_REVIEW = "识别与复核"  # 数据处理中心的导航名
 NAV_DATA_TOOLS = "数据工具"
 NAV_SETTINGS = "设置"
+NAV_BRAND = "PhotoArchiver"       # 侧栏品牌区产品名
 NAV_DATA_TOOLS_HINT = "维护操作：导出数据、检测重复照片、删除人员等低频操作集中于此。"
 # 参考图基线（Owner 2026-10-30 派生）：维护操作卡网格的页头标题与逐卡描述。
 NAV_DATA_TOOLS_TITLE = "数据工具"

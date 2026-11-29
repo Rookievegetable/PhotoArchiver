@@ -146,7 +146,7 @@ def test_second_import_refreshes_the_people_page_without_restart(
     window = MainWindow(context)
     qtbot.addWidget(window)
 
-    window._nav_list.setCurrentRow(1)  # 打开「人员与分组」页（导航调序后行 1）
+    window._nav_list.setCurrentRow(2)  # 打开「人员名单」页（页面栈 2＝导航行 2）
     page = window._people_admin_page
     assert page._table.rowCount() == 0
 
