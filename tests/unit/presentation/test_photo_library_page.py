@@ -509,7 +509,7 @@ def test_multi_status_filter_merges_union_results(library, monkeypatch) -> None:
     """DEC-06 并集语义保持（2.9.24 经 FilterState 表达）：自选多状态 =
     各状态查询并集（按首发状态序去重）。"""
     from photo_archiver.domain import MatchStatus
-    from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
+    from photo_archiver.presentation.filter_state import FilterState
 
     window = library.window
     photo_a = Photo(path=PhotoPath("photos/a.jpg"), folder_id=None, original_name="a.jpg")
@@ -520,7 +520,7 @@ def test_multi_status_filter_merges_union_results(library, monkeypatch) -> None:
 
     monkeypatch.setattr(window._photo_list_controller, "search_photos", search)
     window._on_filter_changed(FilterState(
-        None, None, None, StatusFilterMode.SELECTED, ("pending", "approved"),
+        None, None, None, ("pending", "approved"),
     ))
 
     assert window._photo_list_model.rowCount() == 2
@@ -530,13 +530,13 @@ def test_multi_status_filter_merges_union_results(library, monkeypatch) -> None:
 
 def test_single_status_state_keeps_single_criteria_mirror(library, monkeypatch) -> None:
     """单选状态：_current_criteria 镜像该状态 criteria（导出 hold-point 语义）。"""
-    from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
+    from photo_archiver.presentation.filter_state import FilterState
 
     window = library.window
     monkeypatch.setattr(window._photo_list_controller, "search_photos", Mock(return_value=[]))
     monkeypatch.setattr(window._photo_list_controller, "list_photos", Mock(return_value=[]))
     state = FilterState(
-        None, None, None, StatusFilterMode.SELECTED, ("pending",),
+        None, None, None, ("pending",),
     )
     window._on_filter_changed(state)
     assert window._current_criteria == state.status_criteria("pending")
@@ -580,10 +580,6 @@ def test_generic_next_step_button_retired_from_photo_library(library) -> None:
 # ── 2.9.24 状态筛选语义重构：三态契约/统一清除/自选零态 ─────────────────────
 
 
-def _selected_mode(window) -> None:
-    window._filter_bar._status_mode_selected_button.click()
-
-
 def _uncheck_all_statuses(window) -> None:
     for check in window._filter_bar._status_checks.values():
         check.setChecked(False)
@@ -610,7 +606,7 @@ def test_zero_status_shows_zero_wall_without_full_library_fallback(
     library, monkeypatch,
 ) -> None:
     """验收 3：自选零勾选＝照片墙空 + 第 4 空态说明；没有任何路径回退全库。"""
-    from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
+    from photo_archiver.presentation.filter_state import FilterState
 
     window = library.window
     library.state.value = READY
@@ -624,7 +620,7 @@ def test_zero_status_shows_zero_wall_without_full_library_fallback(
     )
 
     window._on_filter_changed(FilterState(
-        None, None, None, StatusFilterMode.SELECTED, (),
+        None, None, None, (),
     ))
 
     assert window._photo_list_model.rowCount() == 0
@@ -656,13 +652,12 @@ def test_show_all_statuses_action_restores_results_keeps_conditions(
     bar.set_persons([_make_person("Alice")])
     bar._person_combo.setCurrentIndex(0)
     bar._time_mode_combo.setCurrentIndex(1)
-    _selected_mode(window)
     _uncheck_all_statuses(window)
     assert window._photo_list_stack.currentIndex() == 4  # 零状态页
 
     window._empty_show_all_button.click()
 
-    assert bar.status_mode.value == "all"
+    assert window._filter_state.status_unrestricted  # 恢复全选＝不限制状态
     state = window._filter_state
     assert state.zero_status is False
     assert state.person_id is not None  # 人员轴保留
@@ -674,7 +669,7 @@ def test_show_all_statuses_action_restores_results_keeps_conditions(
 
 def test_filter_change_clears_stale_selection(library, monkeypatch) -> None:
     """验收 6：切换筛选后旧照片选区不残留（不得作用于新结果集）。"""
-    from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
+    from photo_archiver.presentation.filter_state import ALL_STATUS_KEYS, FilterState
 
     window = library.window
     library.state.value = READY
@@ -686,12 +681,12 @@ def test_filter_change_clears_stale_selection(library, monkeypatch) -> None:
     monkeypatch.setattr(
         window._photo_list_controller, "list_photos", Mock(return_value=[photo]),
     )  # ALL 模式无轴约束走 list_all
-    window._on_filter_changed(FilterState(None, None, None, StatusFilterMode.ALL, ()))
+    window._on_filter_changed(FilterState(None, None, None, ALL_STATUS_KEYS))
     window._photo_list.selectAll()
     assert window._photo_list.selectedIndexes()  # 建立选区
 
     window._on_filter_changed(FilterState(
-        None, None, None, StatusFilterMode.SELECTED, ("approved",),
+        None, None, None, ("approved",),
     ))
 
     assert not window._photo_list.selectedIndexes()  # 旧选区已清
@@ -724,7 +719,6 @@ def test_unified_clear_resets_person_status_date_and_batch(library, monkeypatch)
     bar.set_persons([_make_person("Alice")])
     bar._person_combo.setCurrentIndex(0)
     bar._time_mode_combo.setCurrentIndex(1)
-    _selected_mode(window)
     combo = window._library_run_combo
     window._refresh_photo_list()  # 下拉重建后包含真实运行
     _select_run(window, run)  # 真实路径选中批次（触发刷新）
@@ -736,7 +730,7 @@ def test_unified_clear_resets_person_status_date_and_batch(library, monkeypatch)
     assert len(refresh_calls) - before == 1  # 单次刷新（批次复位不二次触发查询）
     assert combo.currentIndex() == 0  # 批次复位
     assert window._library_run_filter_id is None
-    assert bar.status_mode.value == "all"  # 状态模式复位
+    assert window._filter_state.status_unrestricted  # 状态恢复全选（不限制）
     assert bar._person_combo.currentIndex() == -1  # 人员复位
     assert window._filter_state.has_axis_constraints is False
     assert window._photo_list_model.rowCount() == 1  # 显示完整照片库
@@ -744,7 +738,7 @@ def test_unified_clear_resets_person_status_date_and_batch(library, monkeypatch)
 
 
 def test_summary_distinguishes_modes_and_carries_batch(library, monkeypatch) -> None:
-    """摘要区分全部/自选模式；自选零选表明结果为空；批次段随条件展示。"""
+    """摘要区分全选/部分勾选/零勾选；零选表明结果为空；批次段随条件展示。"""
     from photo_archiver.domain import RecognitionRun
 
     window = library.window
@@ -765,11 +759,12 @@ def test_summary_distinguishes_modes_and_carries_batch(library, monkeypatch) -> 
     run_part = text.FILTER_SUMMARY_RUN.format(name=combo.currentText())
 
     assert run_part in bar.summary_text
-    assert "状态：" not in bar.summary_text  # 全部状态模式无状态段
+    assert "状态：" not in bar.summary_text  # 全选（不限制）无状态段
 
-    _selected_mode(window)
+    bar._status_checks["pending"].setChecked(False)  # 部分勾选＝并集
     summary = bar.summary_text
-    assert "状态：" in summary  # 自选模式出现状态段（继承全勾选＝四状态）
+    assert "状态：待审核" not in summary
+    assert "已通过" in summary  # 部分勾选列出剩余状态
     assert run_part in summary  # 批次段仍在
 
     _uncheck_all_statuses(window)
@@ -797,7 +792,6 @@ def test_zero_status_counts_keep_axes(library, monkeypatch) -> None:
     person = _make_person("Alice")
     bar.set_persons([person])
     bar._person_combo.setCurrentIndex(0)
-    _selected_mode(window)
     _uncheck_all_statuses(window)
     seen.clear()  # 排除模式/勾选切换触发的刷新查询，只看直接调用
 

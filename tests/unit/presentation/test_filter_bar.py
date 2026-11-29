@@ -21,7 +21,7 @@ from PySide6.QtCore import QDateTime
 
 from photo_archiver.domain import MatchStatus, UNMATCHED
 from photo_archiver.presentation import ui_text as text
-from photo_archiver.presentation.filter_state import StatusFilterMode
+from photo_archiver.presentation.filter_state import ALL_STATUS_KEYS
 from photo_archiver.presentation.views.filter_bar import FilterBar
 
 
@@ -42,11 +42,6 @@ def _set(edit, year: int, month: int, day: int) -> None:
     edit.setDateTime(QDateTime(year, month, day, 12, 0, 0))
 
 
-def _selected_mode(bar: FilterBar) -> None:
-    """Switch to 按所选状态 mode（复选框启用，可逐项勾选）."""
-    bar._status_mode_selected_button.click()
-
-
 def _check(bar: FilterBar, key: str, checked: bool = True) -> None:
     """Toggle one status checkbox（状态轴复选框 API 的测试入口；自选模式下用）."""
     bar._status_checks[key].setChecked(checked)
@@ -57,79 +52,71 @@ def _uncheck_all(bar: FilterBar) -> None:
         check.setChecked(False)
 
 
-def test_default_state_is_all_mode_no_constraint(qtbot) -> None:
-    """默认「全部状态」模式＝不限制照片状态；复选框全勾选并禁用。"""
+def test_default_state_selects_all_and_emits_nothing(qtbot) -> None:
+    """默认全选＝不限制照片状态；复选框恒启用；构造期零发射。"""
     bar = FilterBar()
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    assert bar.status_mode is StatusFilterMode.ALL
-    assert bar._status_mode_all_button.isChecked()
-    assert not bar._status_mode_selected_button.isChecked()
     assert all(check.isChecked() for check in bar._status_checks.values())
-    assert all(not check.isEnabled() for check in bar._status_checks.values())
+    assert all(check.isEnabled() for check in bar._status_checks.values())
     assert recorder.emissions == []  # 构造期零发射（状态先于信号连接）
-    # 全部状态模式下勾选状态不参与语义（复选框仅 UI 禁用保护）。
+    # 手动取消一项＝部分勾选（并集契约）——语义由勾选集直接驱动。
     _check(bar, "pending", False)
     state = recorder.last
-    assert state.status_mode is StatusFilterMode.ALL
-    assert state.selected_statuses == ()
+    assert state.status_unrestricted is False
+    assert state.selected_statuses == ("approved", "rejected", "unmatched")
     assert not state.zero_status
 
 
-def test_switching_to_selected_mode_enables_checkboxes_and_emits_union(qtbot) -> None:
+def test_select_all_button_restores_full_selection_with_single_emission(qtbot) -> None:
+    """「全选」＝不限制照片状态；批量置位单次发射。"""
     bar = FilterBar()
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
+    bar._select_no_statuses_button.click()  # 先取消全选
+    recorder.emissions.clear()
+    bar._select_all_statuses_button.click()
 
-    assert bar.status_mode is StatusFilterMode.SELECTED
-    assert bar._status_mode_selected_button.isChecked()
-    assert not bar._status_mode_all_button.isChecked()
-    assert all(check.isEnabled() for check in bar._status_checks.values())
-    # 切入自选模式继承全勾选＝四状态并集（显式契约，非"不限制"）。
+    assert len(recorder.emissions) == 1  # 单次发射（勾选批量置位）
     state = recorder.last
-    assert state.status_mode is StatusFilterMode.SELECTED
-    assert state.selected_statuses == ("pending", "approved", "rejected", "unmatched")
-    assert not state.zero_status
+    assert state.status_unrestricted is True
+    assert state.selected_statuses == ALL_STATUS_KEYS
+    assert all(check.isChecked() for check in bar._status_checks.values())
 
 
-def test_selected_mode_zero_check_emits_explicit_zero_state(qtbot) -> None:
-    """自选模式零勾选＝显式零结果标记；绝不再发"无筛选"的 None。"""
+def test_deselect_all_button_emits_explicit_zero_state(qtbot) -> None:
+    """「取消全选」＝显式零结果标记；绝不再发"无筛选"的 None。"""
     bar = FilterBar()
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
-    _uncheck_all(bar)
+    bar._select_no_statuses_button.click()
 
     state = recorder.last
-    assert state.status_mode is StatusFilterMode.SELECTED
     assert state.selected_statuses == ()
     assert state.zero_status is True  # 主窗口据此直接返回空集
 
 
-def test_switching_back_to_all_restores_checks_and_clears_restriction(qtbot) -> None:
-    """从零勾选切回「全部状态」：恢复全勾选+禁用、清除状态限制（验收 4）。"""
+def test_select_all_from_zero_restores_checks_and_clears_restriction(qtbot) -> None:
+    """从零勾选点「全选」：恢复全勾选、清除状态限制（验收 4）。"""
     bar = FilterBar()
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
-    _uncheck_all(bar)
+    bar._select_no_statuses_button.click()
     assert recorder.last.zero_status
-    bar._status_mode_all_button.click()
+    bar._select_all_statuses_button.click()
 
     state = recorder.last
-    assert state.status_mode is StatusFilterMode.ALL
+    assert state.status_unrestricted is True
     assert not state.zero_status
     assert all(check.isChecked() for check in bar._status_checks.values())
-    assert all(not check.isEnabled() for check in bar._status_checks.values())
 
 
-def test_set_status_mode_all_keeps_other_axes(qtbot) -> None:
-    """空态「显示全部状态」动作：只切模式，人员/时间轴原样保留。"""
+def test_select_all_statuses_keeps_other_axes(qtbot) -> None:
+    """空态「显示全部状态」动作：恢复全选，人员/时间轴原样保留。"""
     bar = FilterBar()
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
@@ -137,12 +124,11 @@ def test_set_status_mode_all_keeps_other_axes(qtbot) -> None:
     bar.set_persons([alice])
     bar._person_combo.setCurrentIndex(0)
 
-    _selected_mode(bar)
     _uncheck_all(bar)
-    bar.set_status_mode_all()
+    bar.select_all_statuses()
 
     state = recorder.last
-    assert state.status_mode is StatusFilterMode.ALL
+    assert state.status_unrestricted is True
     assert state.person_id == alice.id  # 人员轴保留
     assert state.zero_status is False
 
@@ -152,7 +138,6 @@ def test_single_status_emits_selected_state_criteria(qtbot) -> None:
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "pending")
     state = recorder.last
@@ -174,7 +159,7 @@ def test_custom_time_mode_emits_both_bounds(qtbot) -> None:
     _set(bar._to_edit, 2023, 12, 31)
 
     state = recorder.last
-    assert state.status_mode is StatusFilterMode.ALL  # 状态轴不设约束
+    assert state.status_unrestricted  # 状态轴不设约束（默认全选）
     assert state.captured_from == datetime(2023, 1, 1, 12, 0, 0)
     assert state.captured_to == datetime(2023, 12, 31, 12, 0, 0)
     assert state.has_axis_constraints
@@ -201,7 +186,6 @@ def test_from_after_to_blocks_query_and_shows_hint(qtbot) -> None:
     bar = FilterBar()
     qtbot.addWidget(bar)
     bar.show()  # 内联提示的 isVisible() 断言需要窗口实际显示
-    _selected_mode(bar)
     recorder = _StateRecorder(bar)
 
     bar._time_mode_combo.setCurrentIndex(1)  # valid default range emits once
@@ -225,7 +209,6 @@ def test_date_axis_combines_with_status_axis(qtbot) -> None:
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "pending")
     bar._time_mode_combo.setCurrentIndex(1)
@@ -244,7 +227,6 @@ def test_multi_status_keeps_fixed_order_and_sentinel(qtbot) -> None:
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "approved")
     _check(bar, "unmatched")
@@ -261,7 +243,6 @@ def test_clear_resets_every_axis_to_unset(qtbot) -> None:
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "pending")
     bar._time_mode_combo.setCurrentIndex(1)
@@ -269,8 +250,8 @@ def test_clear_resets_every_axis_to_unset(qtbot) -> None:
     bar.clear()
 
     state = recorder.last
-    assert state.status_mode is StatusFilterMode.ALL  # 状态模式回「全部状态」
-    assert state.selected_statuses == ()
+    assert state.status_unrestricted  # 清除后恢复全选＝不限制状态
+    assert state.selected_statuses == ALL_STATUS_KEYS
     assert state.has_axis_constraints is False
     assert all(check.isChecked() for check in bar._status_checks.values())
     assert bar._time_mode_combo.currentIndex() == 0  # back to "全部时间"
@@ -312,7 +293,6 @@ def test_person_axis_starts_on_placeholder_no_constraint(qtbot) -> None:
     assert bar._person_combo.placeholderText() == "全部人员"
     assert bar._person_combo.currentData() is None
     # Emitting through another axis must still carry person_id=None.
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "pending")
     state = recorder.last
@@ -338,7 +318,7 @@ def test_set_persons_populates_combo_and_selection_filters(qtbot) -> None:
     bar._person_combo.setCurrentIndex(0)
     state = recorder.last
     assert state.person_id == alice.id
-    assert state.status_mode is StatusFilterMode.ALL  # other axes unaffected
+    assert state.status_unrestricted  # other axes unaffected
     assert state.has_axis_constraints  # 人员轴带约束
 
 
@@ -411,7 +391,6 @@ def test_person_axis_combines_with_status_and_date(qtbot) -> None:
 
     bar.set_persons([alice])
     bar._person_combo.setCurrentIndex(0)
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "approved")
     bar._time_mode_combo.setCurrentIndex(1)
@@ -434,7 +413,6 @@ def test_clear_resets_person_axis_too(qtbot) -> None:
 
     bar.set_persons([alice])
     bar._person_combo.setCurrentIndex(0)
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "pending")
     bar.clear()
@@ -451,7 +429,6 @@ def test_unmatched_option_emits_sentinel_criteria(qtbot) -> None:
     recorder = _StateRecorder(bar)
 
     assert "unmatched" in bar._status_checks  # 未匹配复选框必须在面板中
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "unmatched")
 
@@ -472,7 +449,6 @@ def test_unmatched_combines_with_person_axis(qtbot) -> None:
     bar.set_persons([])
     bar._person_combo.addItem("Alice", str(person_id))
     bar._person_combo.setCurrentIndex(0)
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "unmatched")
 
@@ -486,12 +462,11 @@ def test_clear_resets_unmatched_back_to_unset(qtbot) -> None:
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "unmatched")
     assert recorder.last.selected_statuses == ("unmatched",)
     bar.clear()
-    assert recorder.last.status_mode is StatusFilterMode.ALL
+    assert recorder.last.status_unrestricted
     assert not recorder.last.zero_status
 
 
@@ -545,7 +520,6 @@ def test_summary_lists_all_active_conditions(qtbot) -> None:
 
     bar.set_persons([alice])
     bar._person_combo.setCurrentIndex(0)
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "pending")  # 待审核
     bar._time_mode_combo.setCurrentIndex(1)
@@ -566,7 +540,6 @@ def test_summary_lists_multi_status_selection(qtbot) -> None:
     qtbot.addWidget(bar)
     recorder = _StateRecorder(bar)
 
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "approved")
     _check(bar, "rejected")
@@ -595,7 +568,6 @@ def test_summary_zero_status_declares_empty_result(qtbot) -> None:
     bar = FilterBar()
     qtbot.addWidget(bar)
 
-    _selected_mode(bar)
     _uncheck_all(bar)
 
     summary = bar._summary_label.text()
@@ -641,7 +613,6 @@ def test_invalid_range_keeps_previous_summary_and_count(qtbot) -> None:
     qtbot.addWidget(bar)
     bar.show()  # 内联提示的 isVisible() 断言需要窗口实际显示
     bar.set_result_count(3)
-    _selected_mode(bar)
     _uncheck_all(bar)
     _check(bar, "pending")  # 有效：待审核
 

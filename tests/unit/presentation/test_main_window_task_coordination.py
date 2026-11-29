@@ -28,7 +28,7 @@ from photo_archiver.infrastructure.config import AppSettings
 from photo_archiver.presentation.ui_text import STATUS_CANCELLING, TASK_LABELS
 from photo_archiver.presentation.views import main_window as module
 from photo_archiver.presentation.views.import_preview_dialog import CONFIRM_SYNC_LIMIT
-from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
+from photo_archiver.presentation.filter_state import FilterState
 from photo_archiver.presentation.views.main_window import MainWindow
 from photo_archiver.workers.events import TaskCancelled, TaskCompleted, TaskFailed, TaskProgress
 from photo_archiver.workers.qt_executor import QtWorkerSignals
@@ -326,7 +326,7 @@ def test_terminal_refresh_keeps_latest_criteria_and_partial_results(
     entry, _ = prepare(window, monkeypatch, tmp_path, "import_people", runnable)
     entry()
     # 2.9.24：筛选契约＝FilterState（单选状态）；镜像 criteria 与旧协议值等价。
-    state = FilterState(None, None, None, StatusFilterMode.SELECTED, ("pending",))
+    state = FilterState(None, None, None, ("pending",))
     window._on_filter_changed(state)
     expected_criteria = state.status_criteria("pending")
     search = Mock(return_value=[])

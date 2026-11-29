@@ -49,7 +49,7 @@ def test_typing_alone_does_not_change_criteria(qtbot) -> None:
     assert bar._person_combo.currentIndex() == -1  # 未选中 = 占位态
     # 只有无约束的复位发过"无筛选"状态（全部状态模式、无轴约束）。
     assert all(
-        e.status_mode.value == "all" and not e.has_axis_constraints
+        e.status_unrestricted and not e.has_axis_constraints
         for e in emissions
     )
 
@@ -79,7 +79,7 @@ def test_clear_resets_search_text_and_selection(qtbot) -> None:
     assert bar._person_combo.currentIndex() == -1
     assert bar._person_combo.placeholderText() == "全部人员"
     assert emissions[-1].person_id is None
-    assert emissions[-1].status_mode.value == "all"
+    assert emissions[-1].status_unrestricted
 
 
 def test_set_persons_refreshes_search_source(qtbot) -> None:

@@ -1,9 +1,13 @@
-"""照片库筛选状态契约（2.9.24）.
+"""照片库筛选状态契约（2.9.24 引入；2.9.25 按 Owner 指示改为勾选集驱动）.
 
-显式表达「全部状态／按所选状态」二态与「自选零勾选＝零结果」标记，替代
-旧契约里"空元组或 ``None`` 既代表全部结果又代表匹配为空"的双义（旧实现
-中"全不选"隐式回退全库）。主窗口查询分支只读本契约的显式字段，绝不再从
-元组形状反推业务含义。
+显式表达状态轴三态语义，替代旧契约里"空元组或 ``None`` 既代表全部结果又
+代表匹配为空"的双义。2.9.25（Owner：只保留全选键与取消全选键）：状态轴
+不再有显式模式控件——语义由复选框勾选集直接驱动：
+
+- **全选**（勾选集 = 全部契约键）＝不限制照片状态（状态轴无约束）；
+- **取消全选**（勾选集为空）＝明确匹配零项（:attr:`FilterState.zero_status`），
+  绝不隐式回退全库——2.9.24 核心语义保留；
+- **部分勾选**＝逐状态并集（主窗口按出现序去重合并）。
 
 纯数据对象（Presentation 层），不持有 Qt 控件引用——FilterBar 负责从控件
 状态构建本对象并经 ``filter_changed`` 发射；主窗口负责把本对象翻译成查询
@@ -14,46 +18,41 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
 from uuid import UUID
 
 from photo_archiver.domain import MatchStatus, PhotoSearchCriteria, UNMATCHED
 
-
-class StatusFilterMode(StrEnum):
-    """状态筛选模式：全部状态（不限制）／按所选状态（勾选并集）."""
-
-    ALL = "all"
-    SELECTED = "selected"
+# 状态契约键全集（复选框固定顺序；FilterBar 与本契约共用单源）。
+ALL_STATUS_KEYS: tuple[str, ...] = ("pending", "approved", "rejected", "unmatched")
 
 
 @dataclass(frozen=True, slots=True)
 class FilterState:
-    """FilterBar → 主窗口的完整筛选快照（人员/日期/状态三轴 + 状态模式）.
+    """FilterBar → 主窗口的完整筛选快照（人员/日期/状态三轴）.
 
-    ``selected_statuses`` 为契约键（``pending/approved/rejected/unmatched``）
-    按复选框固定顺序排列；仅在 ``status_mode`` 为 :attr:`StatusFilterMode.SELECTED`
-    时参与查询语义。
+    ``selected_statuses`` 为勾选状态契约键（按复选框固定顺序）：空集＝零
+    结果（显式标记）、全集＝状态轴不设约束、部分集＝并集查询。
     """
 
     person_id: UUID | None
     captured_from: datetime | None
     captured_to: datetime | None
-    status_mode: StatusFilterMode
     selected_statuses: tuple[str, ...]
     person_name: str | None = None
 
     @property
     def zero_status(self) -> bool:
-        """自选模式零勾选：明确匹配零项——绝不回退全库查询."""
-        return (
-            self.status_mode is StatusFilterMode.SELECTED
-            and not self.selected_statuses
-        )
+        """取消全选（勾选集为空）：明确匹配零项——绝不回退全库查询."""
+        return not self.selected_statuses
+
+    @property
+    def status_unrestricted(self) -> bool:
+        """全选（勾选集 = 全部契约键）＝不限制照片状态（状态轴无约束）."""
+        return self.selected_statuses == ALL_STATUS_KEYS
 
     @property
     def has_axis_constraints(self) -> bool:
-        """人员/日期轴是否带约束（决定"全部状态"模式走查询还是 list_all）."""
+        """人员/日期轴是否带约束（决定"不限制状态"时走查询还是 list_all）."""
         return bool(self.person_id or self.captured_from or self.captured_to)
 
     @property

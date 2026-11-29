@@ -57,8 +57,7 @@ def test_unmatched_filter_shows_only_photos_without_recognition_results(
     # 无筛选：照片墙显示全部两张。
     assert window._photo_list_model.rowCount() == 2
 
-    # M8 面板化 + 2.9.24 模式化：切「按所选状态」后仅勾选"未匹配"。
-    window._filter_bar._status_mode_selected_button.click()
+    # M8 面板化 + 2.9.25 勾选集驱动：仅勾选"未匹配"（复选框恒启用）。
     for key, check in window._filter_bar._status_checks.items():
         check.setChecked(key == "unmatched")
 

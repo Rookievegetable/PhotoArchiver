@@ -77,7 +77,7 @@ from photo_archiver.presentation.controllers.workspace_controller import (
 )
 from photo_archiver.presentation import ui_text as text
 from photo_archiver.presentation import visual_style
-from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
+from photo_archiver.presentation.filter_state import FilterState
 from photo_archiver.presentation.task_coordinator import TaskCoordinator
 from photo_archiver.presentation.views.overview_page import OverviewPage
 from photo_archiver.presentation.ui_text import (
@@ -1294,7 +1294,7 @@ class MainWindow(QMainWindow):
             logger.warning("Ignoring non-FilterState filter emission: {!r}", state)
             return
         self._filter_state = state
-        if state.status_mode is StatusFilterMode.ALL:
+        if state.status_unrestricted:
             self._current_criteria = (
                 state.axes if state.has_axis_constraints else None
             )
@@ -1325,8 +1325,8 @@ class MainWindow(QMainWindow):
         self._filter_bar.clear()
 
     def _on_show_all_statuses_clicked(self) -> None:
-        """空态「显示全部状态」：只把状态模式切回全部状态，其余条件保留."""
-        self._filter_bar.set_status_mode_all()
+        """空态「显示全部状态」：恢复全选（不限制状态），其余条件保留."""
+        self._filter_bar.select_all_statuses()
 
     def _build_status(self) -> None:
         """Create the status bar with progress, label and the cancel button.
@@ -1888,7 +1888,7 @@ class MainWindow(QMainWindow):
         """
         if state is None:
             return ()
-        if state.status_mode is StatusFilterMode.ALL:
+        if state.status_unrestricted:
             return (state.axes,) if state.has_axis_constraints else ()
         return tuple(state.status_criteria(key) for key in state.selected_statuses)
 
@@ -1907,7 +1907,7 @@ class MainWindow(QMainWindow):
         state = self._filter_state
         if state is not None and state.zero_status:
             photos: list[Photo] = []  # 自选零状态：绝不回退全库查询
-        elif state is not None and state.status_mode is StatusFilterMode.SELECTED:
+        elif state is not None and not state.status_unrestricted:
             photos = []
             seen: set[UUID] = set()
             for key in state.selected_statuses:
@@ -2064,9 +2064,7 @@ class MainWindow(QMainWindow):
         counts: dict[str, int] = {}
         try:
             # ``None``（从未发射）＝无轴约束的全量口径（与旧行为一致）。
-            state = self._filter_state or FilterState(
-                None, None, None, StatusFilterMode.ALL, (),
-            )
+            state = self._filter_state or FilterState(None, None, None, ())
             run_filter = getattr(self, "_library_run_filter_id", None)
             run_photo_ids = (
                 set(

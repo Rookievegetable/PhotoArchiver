@@ -5,13 +5,12 @@
 模式二态控件（全部状态／按所选状态）** + 状态复选框组（多选＋计数） +
 时间模式 + 清除按钮。
 
-状态轴 2.9.24（Owner：重构照片库状态筛选语义）：状态轴改为**互斥二态
-模式**——「全部状态」＝不限制照片状态（复选框全部勾选并禁用）；「按所
-选状态」＝只显示勾选状态照片（复选框启用，多选为并集）。**自选模式零
-勾选＝明确零结果**（FilterState.zero_status 显式标记），绝不隐式回退全库
-——旧"全不选仍显示全部"的双义契约随之退役。``clear()`` 与批次下拉复位
-由主窗口统一协调（``clear_requested`` → ``_clear_all_filters``），面板自
-身只复位人员/状态/日期三轴并单次发射。
+状态轴 2.9.24（Owner：重构照片库状态筛选语义）＋ 2.9.25（Owner：只保留
+全选键与取消全选键）：状态轴语义由**复选框勾选集**直接驱动——「全选」
+＝不限制照片状态；「取消全选」＝明确零结果（FilterState.zero_status 显
+式标记，绝不隐式回退全库）；部分勾选＝逐状态并集。``clear()`` 与批次下
+拉复位由主窗口统一协调（``clear_requested`` → ``_clear_all_filters``），
+面板自身只复位人员/状态/日期三轴并单次发射。
 
 人员轴经 ``set_persons`` 供给（FEAT-P9-2）。两轴均为占位语义：下拉列表只
 含真实选项，未选中（currentIndex == -1）时闭合框内灰色占位（"全部人员"）
@@ -31,7 +30,6 @@ from uuid import UUID
 
 from PySide6.QtCore import QDateTime, Qt, Signal, QStringListModel
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QCheckBox,
     QComboBox,
     QCompleter,
@@ -44,7 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from photo_archiver.domain import Person
-from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
+from photo_archiver.presentation.filter_state import ALL_STATUS_KEYS, FilterState
 from photo_archiver.presentation.person_name_ranker import rank_person_names
 from photo_archiver.presentation.ui_text import (
     FILTER_ALL_PERSONS,
@@ -60,13 +58,13 @@ from photo_archiver.presentation.ui_text import (
     FILTER_RESULT_COUNT,
     FILTER_STATUS_APPROVED,
     FILTER_STATUS_COUNT_FORMAT,
-    FILTER_STATUS_MODE_ALL,
-    FILTER_STATUS_MODE_ALL_TOOLTIP,
-    FILTER_STATUS_MODE_SELECTED,
-    FILTER_STATUS_MODE_SELECTED_TOOLTIP,
     FILTER_STATUS_PENDING,
     FILTER_STATUS_PLACEHOLDER_TOOLTIP,
     FILTER_STATUS_REJECTED,
+    FILTER_STATUS_SELECT_ALL,
+    FILTER_STATUS_SELECT_ALL_TOOLTIP,
+    FILTER_STATUS_SELECT_NONE,
+    FILTER_STATUS_SELECT_NONE_TOOLTIP,
     FILTER_STATUS_SELECTION_HINT,
     FILTER_STATUS_UNMATCHED,
     FILTER_SUMMARY_NONE,
@@ -87,12 +85,16 @@ from photo_archiver.presentation.visual_style import (
     style_section_title,
 )
 
-# 状态复选框顺序（即并集查询顺序；key = criteria 状态值契约值）。
-_STATUS_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("pending", FILTER_STATUS_PENDING),
-    ("approved", FILTER_STATUS_APPROVED),
-    ("rejected", FILTER_STATUS_REJECTED),
-    ("unmatched", FILTER_STATUS_UNMATCHED),
+# 状态复选框顺序与契约键全集单源（filter_state.ALL_STATUS_KEYS），键序＝并
+# 集查询顺序；key = criteria 状态值契约值。
+_STATUS_LABELS: dict[str, str] = {
+    "pending": FILTER_STATUS_PENDING,
+    "approved": FILTER_STATUS_APPROVED,
+    "rejected": FILTER_STATUS_REJECTED,
+    "unmatched": FILTER_STATUS_UNMATCHED,
+}
+_STATUS_OPTIONS: tuple[tuple[str, str], ...] = tuple(
+    (key, _STATUS_LABELS[key]) for key in ALL_STATUS_KEYS
 )
 
 
@@ -100,8 +102,8 @@ class FilterBar(QWidget):
     """Right-hand filter panel emitting a FilterState snapshot per change.
 
     The panel is passive — it only emits ``filter_changed``（FilterState 快
-    照）；the window translates it into queries（三态契约：全部状态＝不限、
-    自选 1..N＝并集、自选 0＝零结果）。
+    照）；the window translates it into queries（三态契约：全选＝不限、
+    部分勾选＝并集、取消全选＝零结果）。
 
     Date semantics (Batch 4): the time-mode combo defaults to "全部时间"
     (no constraint, edits hidden). Picking "自定义时间" reveals both edits
@@ -114,9 +116,8 @@ class FilterBar(QWidget):
     clear_requested = Signal()  # 清除按钮 → 主窗口统一清除（含批次复位）
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        """Build the filter panel: person combo, status mode, checkboxes, time axis."""
+        """Build the filter panel: person combo, status checkboxes, time axis."""
         super().__init__(parent)
-        self._status_mode = StatusFilterMode.ALL
         self._last_state: FilterState | None = None
         self._run_summary_part: str | None = None
         self._build_ui()
@@ -163,30 +164,21 @@ class FilterBar(QWidget):
         self._person_completer.activated.connect(self._on_person_completion_activated)
         self._person_combo.editTextChanged.connect(self._on_person_search_text_changed)
 
-        # Status axis（2.9.24 模式化）：互斥二态控件 + 复选框多选＋实时计数。
-        # 「全部状态」＝复选框全勾选并禁用（不限制）；「按所选状态」＝启用，
-        # 勾选并集，零勾选＝零结果。
+        # Status axis（2.9.25 按 Owner 指示改回双键）：全选/取消全选 +
+        # 复选框多选＋实时计数（恒启用）。「全选」＝不限制照片状态；「取消
+        # 全选」＝明确零结果；部分勾选＝并集（FilterState 勾选集驱动）。
         status_header = QHBoxLayout()
         status_header.addWidget(QLabel(FILTER_PANEL_STATUS_TITLE, self))
         status_header.addStretch(1)
-        self._status_mode_all_button = QPushButton(FILTER_STATUS_MODE_ALL, self)
-        self._status_mode_selected_button = QPushButton(
-            FILTER_STATUS_MODE_SELECTED, self,
-        )
+        self._select_all_statuses_button = QPushButton(FILTER_STATUS_SELECT_ALL, self)
+        self._select_no_statuses_button = QPushButton(FILTER_STATUS_SELECT_NONE, self)
         for button, tooltip in (
-            (self._status_mode_all_button, FILTER_STATUS_MODE_ALL_TOOLTIP),
-            (self._status_mode_selected_button, FILTER_STATUS_MODE_SELECTED_TOOLTIP),
+            (self._select_all_statuses_button, FILTER_STATUS_SELECT_ALL_TOOLTIP),
+            (self._select_no_statuses_button, FILTER_STATUS_SELECT_NONE_TOOLTIP),
         ):
-            button.setCheckable(True)
             assign_role(button, ROLE_SECONDARY)
             button.setToolTip(tooltip)
             status_header.addWidget(button)
-        # 互斥二态：QButtonGroup exclusive——恒有一模式被选中（默认全部状态）。
-        self._status_mode_group = QButtonGroup(self)
-        self._status_mode_group.setExclusive(True)
-        self._status_mode_group.addButton(self._status_mode_all_button)
-        self._status_mode_group.addButton(self._status_mode_selected_button)
-        self._status_mode_all_button.setChecked(True)
         outer.addLayout(status_header)
         self._status_checks: dict[str, QCheckBox] = {}
         self._status_labels: dict[str, str] = {}
@@ -194,8 +186,7 @@ class FilterBar(QWidget):
         for key, label in _STATUS_OPTIONS:
             check = QCheckBox(label, self)
             check.setToolTip(FILTER_STATUS_PLACEHOLDER_TOOLTIP)
-            check.setChecked(True)  # 全部状态模式：全勾选（恢复语义见 _apply_status_mode）
-            check.setEnabled(False)  # 默认全部状态模式：禁用（模式语义）
+            check.setChecked(True)  # 默认全选＝状态轴不设约束
             outer.addWidget(check)
             self._status_checks[key] = check
             self._status_labels[key] = label
@@ -258,11 +249,11 @@ class FilterBar(QWidget):
         self._to_edit.dateTimeChanged.connect(self._emit_state)
         # 清除按钮 → 主窗口统一清除（含识别批次复位；单次刷新协调）。
         self._clear_button.clicked.connect(self.clear_requested.emit)
-        self._status_mode_all_button.clicked.connect(
-            lambda: self._apply_status_mode(StatusFilterMode.ALL),
+        self._select_all_statuses_button.clicked.connect(
+            lambda: self._set_all_statuses(True),
         )
-        self._status_mode_selected_button.clicked.connect(
-            lambda: self._apply_status_mode(StatusFilterMode.SELECTED),
+        self._select_no_statuses_button.clicked.connect(
+            lambda: self._set_all_statuses(False),
         )
 
     def _on_time_mode_changed(self, index: int) -> None:
@@ -371,11 +362,6 @@ class FilterBar(QWidget):
         self._rerender_summary()
 
     @property
-    def status_mode(self) -> StatusFilterMode:
-        """Return the current status-filter mode（主窗口/测试读契约用）."""
-        return self._status_mode
-
-    @property
     def result_count(self) -> int:
         """Return the last backfilled query size (``0`` before any query)."""
         return self._last_result_count
@@ -390,30 +376,23 @@ class FilterBar(QWidget):
         """Return the last emitted FilterState（``None``＝尚未发射过）."""
         return self._last_state
 
-    def set_status_mode_all(self) -> None:
-        """Switch back to 全部状态 mode with a single emission（空态动作入口）.
+    def select_all_statuses(self) -> None:
+        """全选（恢复不限制状态）with a single emission（空态动作入口）.
 
-        仅切模式并恢复全勾选；人员/时间轴原样保留（其余条件不丢）。
+        复选框恢复全勾选；人员/时间轴原样保留（其余条件不丢）。
         """
-        self._status_mode_all_button.setChecked(True)
-        self._apply_status_mode(StatusFilterMode.ALL)
+        self._set_all_statuses(True)
 
-    def _apply_status_mode(self, mode: StatusFilterMode) -> None:
-        """Apply one status mode as a single action with a single emission.
+    def _set_all_statuses(self, checked: bool) -> None:
+        """全选/取消全选：一个动作、一次发射（勾选批量置位，单次刷新）.
 
-        「全部状态」：复选框全部勾选并禁用（恢复语义）；「按所选状态」：
-        复选框启用（勾选保持）。模式未变时不重复发射。
+        「全选」＝不限制照片状态；「取消全选」＝零结果（契约
+        ``FilterState.zero_status``）。人员/时间轴不受影响。
         """
-        if self._status_mode is mode:
-            return
-        self._status_mode = mode
-        selected_mode = mode is StatusFilterMode.SELECTED
         previous = [check.blockSignals(True) for check in self._status_checks.values()]
         try:
             for check in self._status_checks.values():
-                check.setEnabled(selected_mode)
-                if not selected_mode:
-                    check.setChecked(True)  # 点击全部状态 = 恢复全勾选、清除状态限制
+                check.setChecked(checked)
         finally:
             for check, was_blocked in zip(
                 self._status_checks.values(), previous, strict=True,
@@ -430,10 +409,10 @@ class FilterBar(QWidget):
     def _emit_state(self) -> None:
         """Build the FilterState snapshot from current controls and emit.
 
-        模式语义（2.9.24）：全部状态 → ``selected_statuses`` 恒空（状态轴不
-        设约束）；按所选状态 → 勾选键元组（可空＝零结果，显式标记于
-        ``FilterState.zero_status``，绝不隐式回退全库）。``from > to`` 阻止
-        发射——保持上一有效筛选并显示内联提示，绝不静默渲染空结果。
+        勾选集语义（2.9.25）：全选＝不限制（``status_unrestricted``）；取消
+        全选＝零结果（显式标记于 ``FilterState.zero_status``，绝不隐式回退
+        全库）；部分勾选＝并集。``from > to`` 阻止发射——保持上一有效筛选
+        并显示内联提示，绝不静默渲染空结果。
         """
         # Person ids travel the combo as strings (see set_persons); convert
         # back to the UUID the contract expects.
@@ -455,10 +434,7 @@ class FilterBar(QWidget):
             self._date_warning_label.setVisible(True)
             return
         self._date_warning_label.setVisible(False)
-        selected = (
-            self._checked_statuses()
-            if self._status_mode is StatusFilterMode.SELECTED else ()
-        )
+        selected = self._checked_statuses()
         person_name = (
             self._person_combo.currentText()
             if self._person_combo.currentIndex() >= 0
@@ -468,7 +444,6 @@ class FilterBar(QWidget):
             person_id=person_id,
             captured_from=captured_from,
             captured_to=captured_to,
-            status_mode=self._status_mode,
             selected_statuses=selected,
             person_name=person_name,
         )
@@ -489,15 +464,15 @@ class FilterBar(QWidget):
         parts: list[str] = []
         if state.person_name:
             parts.append(FILTER_SUMMARY_PERSON.format(name=state.person_name))
-        if state.status_mode is StatusFilterMode.SELECTED:
-            if state.zero_status:
-                # 零选状态：摘要必须表明结果为空——不得显示"未启用筛选"。
-                parts.append(FILTER_SUMMARY_STATUS_NONE)
-            elif state.selected_statuses:
-                status_names = "、".join(
-                    self._status_labels[key] for key in state.selected_statuses
-                )
-                parts.append(FILTER_SUMMARY_STATUS.format(name=status_names))
+        if state.zero_status:
+            # 零选状态：摘要必须表明结果为空——不得显示"未启用筛选"。
+            parts.append(FILTER_SUMMARY_STATUS_NONE)
+        elif not state.status_unrestricted:
+            status_names = "、".join(
+                self._status_labels[key] for key in state.selected_statuses
+            )
+            parts.append(FILTER_SUMMARY_STATUS.format(name=status_names))
+        # 全选（status_unrestricted）＝不限制状态：摘要无状态段。
         if state.captured_from is not None:
             parts.append(FILTER_SUMMARY_TIME_FROM.format(
                 date=state.captured_from.strftime(FILTER_DATE_FORMAT),
@@ -513,7 +488,7 @@ class FilterBar(QWidget):
         )
 
     def clear(self) -> None:
-        """Reset the panel's three axes（含状态模式回全部状态）and emit ONCE.
+        """Reset the panel's three axes（状态恢复全选＝不限制）and emit ONCE.
 
         全部控件复位在 blockSignals 下静默完成，末尾单次 ``_emit_state``——
         统一清除路径绝不允许每个控件复位各触发一次查询/刷新（2.9.24 任务
@@ -529,14 +504,11 @@ class FilterBar(QWidget):
         line_edit = self._person_combo.lineEdit()
         if line_edit is not None:
             line_edit.clear()
-        # 状态模式静默复位（不走 _apply_status_mode——那会发射一次）。
-        self._status_mode = StatusFilterMode.ALL
-        self._status_mode_all_button.setChecked(True)
+        # 状态勾选静默恢复全选（全选＝不限制状态）。
         previous = [check.blockSignals(True) for check in self._status_checks.values()]
         try:
             for check in self._status_checks.values():
-                check.setEnabled(False)
-                check.setChecked(True)  # 全部状态＝恢复全勾选
+                check.setChecked(True)
         finally:
             for check, was_blocked in zip(
                 self._status_checks.values(), previous, strict=True,

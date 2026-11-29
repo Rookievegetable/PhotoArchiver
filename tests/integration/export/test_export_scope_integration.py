@@ -80,7 +80,7 @@ from photo_archiver.domain import (
 )
 from photo_archiver.domain.entities.archive import ArchiveRecord
 from photo_archiver.infrastructure.exporters import CsvExporter, ExcelExporter
-from photo_archiver.presentation.filter_state import FilterState, StatusFilterMode
+from photo_archiver.presentation.filter_state import FilterState
 from photo_archiver.presentation.views import main_window as main_window_module
 from photo_archiver.presentation.views.main_window import MainWindow
 from photo_archiver.workers import ExportTask
@@ -294,7 +294,7 @@ class TestFilteredCsv:
         # User sets a filter first: the real handler updates the hold point.
         # 2.9.24：筛选契约＝FilterState；镜像单条 criteria 与旧协议值等价。
         window._on_filter_changed(FilterState(
-            None, None, None, StatusFilterMode.SELECTED, ("pending",),
+            None, None, None, ("pending",),
         ))
         assert window._current_criteria == _PENDING_CRITERIA
 
