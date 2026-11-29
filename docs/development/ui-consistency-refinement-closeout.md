@@ -326,5 +326,51 @@ Owner 开发方案直接下发执行（范围＝筛选控件与状态模型、�
   非空时可达（库空优先级保持既有行为）。
 - 版本三处同步：pyproject 2.9.24 + `APP_VERSION` + 冒烟窗口标题断言。
 
+## 10. 追加轮（2026-11-29，v2.9.25）：状态筛选控件改回「全选／取消全选」双键
+
+Owner 指示：「重新修改照片筛选条件状态，只保留全选键与取消全选键」——
+对 §9 交互方案的控件层修订（零选＝零结果核心语义保留）。
+
+### 契约（filter_state.py）
+
+- `StatusFilterMode` 枚举退役；`FilterState` 字段简化为
+  `person_id/captured_from/captured_to/selected_statuses/person_name`——
+  状态语义由**勾选集**直接驱动：空集＝零结果（`zero_status` 保留）、
+  全集＝不限制（新增派生属性 `status_unrestricted`，对比单源常量
+  `ALL_STATUS_KEYS`）、部分集＝并集。
+- 主窗口分支：`status_mode is ALL` → `status_unrestricted`；`_refresh_
+  photo_list` 自选分支条件改 `not state.status_unrestricted`；空态动作
+  `_on_show_all_statuses_clicked` → `FilterBar.select_all_statuses()`。
+
+### FilterBar
+
+- 互斥模式控件（QButtonGroup + 可勾选按钮）撤除 → 「全选／取消全选」双
+  按钮恢复（ROLE_SECONDARY；文案「全选／取消全选」＋ tooltip 说明各自语
+  义）；复选框**恒启用**（2.9.24 的模式禁用态随之退役）。
+- `_set_all_statuses(checked)`：批量置位 + 单次发射（点击两键均单次刷
+  新）；`select_all_statuses()` 公开入口供空态页调用；`status_mode` 属
+  性撤除。
+- `_emit_state`：`selected = self._checked_statuses()` 无条件取勾选集
+  （不再按模式置空）；摘要：零选＝「状态：未选择（结果为空）」、全选＝
+  无状态段、部分＝列出剩余状态。
+- `clear()`：状态勾选静默恢复全选（原"模式回全部状态+禁用"改为纯勾选
+  复位）；单次发射语义不变。
+
+### 测试与门禁
+
+- test_filter_bar.py：模式四测 → 双键四测（全选单次发射/取消全选零标记/
+  从零恢复/`select_all_statuses` 保留轴）；`_selected_mode` 全部撤除；
+  clear 断言改 `selected == ALL_STATUS_KEYS`。
+- photo_library：FilterState 构造去 mode 位；摘要测试改部分勾选路径
+  （取消一项 → 列出剩余状态）；统一清除/显示全部状态断言改
+  `status_unrestricted`。
+- person_search_wiring / task_terminal_refresh / task_coordination /
+  export_scope / filtered_export / unmatched：`StatusFilterMode.SELECTED`
+  构造位与模式切换行全部移除。
+- 双主题探针：双键 132px ≤ 面板 248px；取消全选 → count「0 张照片」+
+  摘要零选文案；全选 → unrestricted；部分勾选 → 剩余状态列表。
+- 版本三处同步：pyproject 2.9.25 + `APP_VERSION` + 冒烟窗口标题断言。
+
+
 
 
