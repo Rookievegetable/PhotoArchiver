@@ -6,11 +6,13 @@ from datetime import datetime
 from uuid import UUID
 
 from photo_archiver.domain import (
+    MatchStatus,
     Photo,
     PhotoMetadata,
     PhotoPath,
     PhotoRepository,
     PhotoSearchCriteria,
+    UnmatchedSentinel,
 )
 
 
@@ -74,11 +76,21 @@ class InMemoryPhotoRepository(PhotoRepository):
         """Return all known photos."""
         return list(self._photos_by_id.values())
 
+    def count_all(self) -> int:
+        """Return the number of stored photos without copying the list."""
+        return len(self._photos_by_id)
+
     def list_by_folder_id(self, folder_id: UUID) -> list[Photo]:
         """Return photos belonging to the given folder."""
         return [photo for photo in self._photos_by_id.values() if photo.folder_id == folder_id]
 
-    def search(self, criteria: PhotoSearchCriteria) -> list[Photo]:
+    def search(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        statuses: Sequence[MatchStatus | UnmatchedSentinel] | None = None,
+        recognition_run_id: UUID | None = None,
+    ) -> list[Photo]:
         """Return photos matching every supplied criterion (AND combination).
 
         InMemory 走内存过滤（B2-a 裁决已拍板：InMemory 为测试替身，复杂度让位
@@ -89,13 +101,20 @@ class InMemoryPhotoRepository(PhotoRepository):
         不会真筛这些轴，对照测试只用 captured_from/to 轴）。
         captured_from/to 走 Photo.captured_at 区间，NULL captured_at 默认排除。
         """
+        if statuses is not None and criteria.match_status is not None:
+            raise ValueError("statuses and criteria.match_status are mutually exclusive")
+        if statuses is not None and not statuses:
+            return []
+        # InMemory 不持运行快照或识别记录；要求这些数据的轴没有可命中的结果。
+        if (
+            recognition_run_id is not None
+            or statuses is not None
+            or criteria.person_id is not None
+            or criteria.match_status is not None
+        ):
+            return []
         results: list[Photo] = []
         for photo in self._photos_by_id.values():
-            if criteria.person_id is not None or criteria.match_status is not None:
-                # InMemory 仓储不持 recognition_results，这两轴无数据可过——按契
-                # 约"无 recognition 结果的照片被 match_status 排除"返回空。对照测
-                # 试只用 captured 轴守护一致性，避免在此两轴做 SQLite/InMemory 对照
-                continue
             if criteria.captured_from is not None and photo.captured_at is None:
                 continue  # NULL captured_at 默认排除（契约文档化）
             if criteria.captured_from is not None and photo.captured_at is not None:

@@ -6,9 +6,13 @@
 
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import Mock
+from uuid import uuid4
 
 from photo_archiver.application import SearchPhotosService
 from photo_archiver.domain import (
+    UNMATCHED,
+    MatchStatus,
     Photo,
     PhotoMetadata,
     PhotoPath,
@@ -92,3 +96,46 @@ def test_service_results_ordered_stable() -> None:
     results = service.execute(PhotoSearchCriteria())
 
     assert [p.original_name for p in results] == ["a", "b"]
+
+
+def test_service_forwards_multi_state_and_run_as_one_repository_query() -> None:
+    repository = Mock()
+    repository.search.return_value = []
+    service = SearchPhotosService(repository)
+    criteria = PhotoSearchCriteria(captured_from=datetime(2026, 1, 1))
+    run_id = uuid4()
+
+    service.execute(
+        criteria,
+        statuses=(MatchStatus.PENDING, UNMATCHED),
+        recognition_run_id=run_id,
+    )
+
+    repository.search.assert_called_once_with(
+        criteria,
+        statuses=(MatchStatus.PENDING, UNMATCHED),
+        recognition_run_id=run_id,
+    )
+
+
+def test_service_uses_scalar_count_and_one_aggregate_status_call() -> None:
+    repository = Mock()
+    repository.count_all.return_value = 1000
+    repository.count_by_status.return_value = {
+        "pending": 100,
+        "approved": 200,
+        "rejected": 50,
+        "unmatched": 650,
+    }
+    service = SearchPhotosService(repository)
+    criteria = PhotoSearchCriteria()
+
+    assert service.count_all() == 1000
+    assert service.count_by_status(criteria)["unmatched"] == 650
+    repository.count_all.assert_called_once_with()
+    repository.count_by_status.assert_called_once_with(
+        criteria,
+        recognition_run_id=None,
+    )
+    repository.list_all.assert_not_called()
+    repository.search.assert_not_called()

@@ -36,8 +36,21 @@ class PhotoListModel(QAbstractListModel):
         # PhotoListController.status_badges 计算后注入。
         self._badges: dict[UUID, str] = {}
 
-    def load_photos(self, photos: list[Photo]) -> None:
-        """Replace the model's photos, emitting layout reset signals."""
+    def load_photos(
+        self,
+        photos: list[Photo],
+        *,
+        preserve_view_data: bool = False,
+    ) -> None:
+        """Replace rows, optionally retaining reusable per-photo view data.
+
+        Filter-only changes do not mutate recognition state or image files, so
+        retained photos keep their badge/thumbnail entries. Data-mutation
+        refreshes use the default full invalidation. Entries for photos absent
+        from the new result are dropped rather than accumulated indefinitely.
+        """
+        previous_thumbnails = self._thumbnails
+        previous_badges = self._badges
         self.beginResetModel()
         self._photos = list(photos)
         self._row_by_photo_id = {
@@ -45,9 +58,29 @@ class PhotoListModel(QAbstractListModel):
             for row, photo in enumerate(self._photos)
             if photo.id is not None
         }
-        self._thumbnails.clear()
-        self._badges.clear()
+        self._thumbnails = {}
+        self._badges = {}
+        if preserve_view_data:
+            for photo in self._photos:
+                if photo.id is None:
+                    continue
+                if photo.id in previous_thumbnails:
+                    self._thumbnails[photo.id] = previous_thumbnails[photo.id]
+                if photo.id in previous_badges:
+                    self._badges[photo.id] = previous_badges[photo.id]
         self.endResetModel()
+
+    def badges_for(self, photo_ids: list[UUID]) -> dict[UUID, str]:
+        """Return the cached badge subset used to find uncached new rows."""
+        return {
+            photo_id: self._badges[photo_id]
+            for photo_id in photo_ids
+            if photo_id in self._badges
+        }
+
+    def has_thumbnail_result(self, photo_id: UUID) -> bool:
+        """Return whether a path or a completed failed lookup is already cached."""
+        return photo_id in self._thumbnails
 
     def set_thumbnail(self, photo_id: UUID, thumbnail: Path | None) -> None:
         """Cache a loaded thumbnail for the given photo and emit dataChanged.
@@ -62,15 +95,17 @@ class PhotoListModel(QAbstractListModel):
             index = self.index(row, 0)
             self.dataChanged.emit(index, index, [THUMBNAIL_ROLE])
 
-    def set_status_badges(self, badges: dict[UUID, str]) -> None:
-        """Install per-photo status badge texts (G-4) and repaint every row.
-
-        Called by MainWindow right after ``load_photos``; the wholesale
-        ``dataChanged`` is intentional — badges arrive as a batch computed
-        from two repositories, so per-row deltas would cost more than one
-        repaint pass.
-        """
-        self._badges = dict(badges)
+    def set_status_badges(
+        self,
+        badges: dict[UUID, str],
+        *,
+        merge: bool = False,
+    ) -> None:
+        """Install or incrementally merge per-photo badge texts and repaint."""
+        if merge:
+            self._badges.update(badges)
+        else:
+            self._badges = dict(badges)
         if self._photos:
             self.dataChanged.emit(
                 self.index(0, 0),

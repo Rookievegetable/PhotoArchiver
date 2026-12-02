@@ -29,3 +29,11 @@ def test_execute_returns_empty_list_for_empty_catalog() -> None:
     service = ListPersonsService(InMemoryPersonRepository())
 
     assert service.execute() == []
+
+
+def test_count_all_uses_lightweight_repository_count() -> None:
+    repository = InMemoryPersonRepository()
+    repository.add(Person(name="Alice"))
+    repository.add(Person(name="Bob"))
+
+    assert ListPersonsService(repository).count_all() == 2

@@ -1,12 +1,19 @@
 """Photo repository interface."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from photo_archiver.domain.entities import Photo
-from photo_archiver.domain.value_objects import PhotoMetadata, PhotoPath, PhotoSearchCriteria
+from photo_archiver.domain.entities import MatchStatus, Photo
+from photo_archiver.domain.value_objects import (
+    UNMATCHED,
+    PhotoMetadata,
+    PhotoPath,
+    PhotoSearchCriteria,
+    UnmatchedSentinel,
+)
 
 
 class PhotoRepository(Protocol):
@@ -62,8 +69,29 @@ class PhotoRepository(Protocol):
     def list_by_folder_id(self, folder_id: UUID) -> list[Photo]:
         """Return photos belonging to the given folder."""
 
-    def search(self, criteria: PhotoSearchCriteria) -> list[Photo]:
+    def count_all(self) -> int:
+        """Return the library photo count without requiring entity hydration.
+
+        SQL-backed repositories override this compatibility fallback with a
+        lightweight ``COUNT(*)`` query.
+        """
+        return len(self.list_all())
+
+    def search(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        statuses: Sequence[MatchStatus | UnmatchedSentinel] | None = None,
+        recognition_run_id: UUID | None = None,
+    ) -> list[Photo]:
         """Return photos matching every supplied criterion (AND combination).
+
+        ``statuses`` is the batch form of ``criteria.match_status``: selected
+        states combine by OR while person/date/batch axes remain ANDed. ``None``
+        retains the single-status criteria behavior, and an empty sequence is
+        an explicit empty result. ``recognition_run_id`` restricts photos to
+        that run's input snapshot. Supplying both ``statuses`` and a non-None
+        ``criteria.match_status`` is ambiguous and must be rejected.
 
         All fields of ``criteria`` are optional; an unset field means "no
         constraint on this axis". The empty criteria (all None) matches every
@@ -89,6 +117,43 @@ class PhotoRepository(Protocol):
             A list of matching ``Photo`` aggregates ordered by ``created_at``
             then ``id`` for stable presentation. Empty when no photo matches.
         """
+
+    def count_by_status(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        recognition_run_id: UUID | None = None,
+    ) -> dict[str, int]:
+        """Count all four UI states under the shared person/date/batch axes.
+
+        The returned mapping always has ``pending``, ``approved``, ``rejected``
+        and ``unmatched`` keys. Each state independently follows ``search``'s
+        existential semantics, so a photo with multiple recognition rows may
+        contribute to multiple state counts but never more than once to one
+        state. SQLite overrides this compatibility fallback with one aggregate
+        query that does not hydrate ``Photo`` entities.
+        """
+        if criteria.match_status is not None:
+            raise ValueError("count_by_status expects criteria without match_status")
+        statuses = (
+            ("pending", MatchStatus.PENDING),
+            ("approved", MatchStatus.APPROVED),
+            ("rejected", MatchStatus.REJECTED),
+            ("unmatched", UNMATCHED),
+        )
+        counts: dict[str, int] = {}
+        for key, status in statuses:
+            status_criteria = replace(criteria, match_status=status)
+            matches = (
+                self.search(
+                    status_criteria,
+                    recognition_run_id=recognition_run_id,
+                )
+                if recognition_run_id is not None
+                else self.search(status_criteria)
+            )
+            counts[key] = len(matches)
+        return counts
 
     def list_by_ids(self, photo_ids: Sequence[UUID]) -> list[Photo]:
         """Return the photos with the given ids, preserving input order.

@@ -116,6 +116,12 @@ class SQLitePersonRepository(PersonRepository):
             ).fetchall()
         return [person_from_row(row) for row in rows]
 
+    def count_all(self) -> int:
+        """Return the roster size with a scalar aggregate query."""
+        with self._connection_provider.connect() as connection:
+            row = connection.execute("SELECT COUNT(*) AS n FROM people").fetchone()
+        return int(row["n"])
+
     def max_roster_order(self) -> int | None:
         """Return the largest confirmed roster order (None when nobody has one)."""
         with self._connection_provider.connect() as connection:

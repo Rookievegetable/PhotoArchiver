@@ -21,7 +21,16 @@ from pathlib import Path
 from uuid import UUID
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QThreadPool, Slot
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Slot,
+)
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -62,7 +71,14 @@ from photo_archiver.application.services.cluster_folder_export_service import (
 from photo_archiver.application.dtos.scan_and_register_photos import (
     ScanRegisterAnalyzeResult,
 )
-from photo_archiver.domain import FaceClusterRun, Photo, PhotoSearchCriteria, RecognitionRun
+from photo_archiver.domain import (
+    UNMATCHED,
+    FaceClusterRun,
+    MatchStatus,
+    Photo,
+    PhotoSearchCriteria,
+    RecognitionRun,
+)
 from photo_archiver.presentation.controllers import (
     ArchiveController,
     ClusterFacesController,
@@ -742,11 +758,9 @@ class MainWindow(QMainWindow):
         self._library_run_filter_id = None
 
         # B2 搜索/筛选：FilterBar（右侧面板形态），发 filter_changed（FilterState
-        # 快照）→ 刷新列表。2.9.24：清除按钮经 clear_requested 汇入窗口统一
-        # 清除入口（含识别批次复位，单次刷新协调）。
+        # 快照）→ 刷新列表；空态「清除筛选」在下方直连统一复位入口。
         self._filter_bar = FilterBar(self)
         self._filter_bar.filter_changed.connect(self._on_filter_changed)
-        self._filter_bar.clear_requested.connect(self._clear_all_filters)
 
         # 选择态操作栏（Batch 4 语义保持 + 2026-09-30 选中态优化；2.9.28 选
         # 区上下文集中）：左侧＝常驻「全选」＋已选择数量＋清除选择（0 选区
@@ -851,7 +865,7 @@ class MainWindow(QMainWindow):
         filtered_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         filtered_title.setWordWrap(True)
         self._empty_clear_button = QPushButton(text.PHOTO_EMPTY_FILTERED_ACTION, empty_filtered)
-        # 2.9.24：空态清除与筛选面板清除走同一处理路径（统一复位含批次）。
+        # 空态清除直连统一处理路径（含名单/识别批次复位，单次刷新）。
         self._empty_clear_button.clicked.connect(self._clear_all_filters)
         empty_filtered_layout.addStretch(1)
         empty_filtered_layout.addWidget(filtered_title)
@@ -895,6 +909,22 @@ class MainWindow(QMainWindow):
         self._photo_list_controller.thumbnail_loaded.connect(
             self._photo_list_model.set_thumbnail,
         )
+        # 视口优先：模型重置/滚动/视口尺寸变化只调度可见区及上下半屏，
+        # 不再对整批结果同步执行缓存路径与文件状态检查。短暂 coalesce 避免
+        # 连续滚动事件反复做视觉矩形计算；后台生成仍由 controller 去重。
+        self._thumbnail_dispatch_timer = QTimer(self)
+        self._thumbnail_dispatch_timer.setSingleShot(True)
+        self._thumbnail_dispatch_timer.setInterval(20)
+        self._thumbnail_dispatch_timer.timeout.connect(
+            self._load_visible_thumbnails,
+        )
+        self._photo_list_model.modelReset.connect(
+            self._schedule_visible_thumbnails,
+        )
+        self._photo_list.verticalScrollBar().valueChanged.connect(
+            self._schedule_visible_thumbnails,
+        )
+        self._photo_list.viewport().installEventFilter(self)
         # 空态随模型行数联动（load_photos 走 model reset，删除/导入走行增删）。
         for signal in (
             self._photo_list_model.modelReset,
@@ -915,8 +945,10 @@ class MainWindow(QMainWindow):
         style_card(panel_card)
         panel_layout = QVBoxLayout(panel_card)
         panel_layout.setContentsMargins(8, 8, 8, 8)
-        panel_layout.addWidget(self._filter_bar)
+        panel_layout.addWidget(self._filter_bar, 1)
         page_layout.addWidget(content, 1)
+        # 卡片与照片内容区共享页面上下边界；筛选条内部仅中间控件区滚动，
+        # 标题、结果数和底部摘要始终固定可见。
         page_layout.addWidget(panel_card)
         return page
 
@@ -1303,13 +1335,13 @@ class MainWindow(QMainWindow):
     def _on_filter_changed(self, state: object) -> None:
         """Apply the FilterBar's FilterState snapshot and refresh the wall.
 
-        Synchronous on the UI thread: ``search_photos`` is fast SQL push-down
-        (<50ms typical), no Worker submission per the dual-strategy decision.
-        ``state`` is typed ``object`` because Qt Signal carries it opaquely;
-        the FilterBar emits a :class:`FilterState`（2.9.24 显式三态契约）：
+        Synchronous on the UI thread: multi-state OR and run intersection are
+        pushed into one SQLite query; representative-data timing determines
+        whether a worker is warranted. ``state`` is typed ``object`` because
+        Qt Signal carries it opaquely; the FilterBar emits a FilterState:
 
-        1. **全部状态**：按人员/日期轴查询（无任何轴约束时 list_all）；
-        2. **自选 1..N 状态**：逐状态查询并集（按首发状态出现序去重保持）；
+        1. **全部状态**：按人员/日期轴查询（无轴且无批次时 list_all）；
+        2. **自选 1..N 状态**：单查询 OR，照片按 created_at/id 稳定排序；
         3. **自选零状态**：明确空集——绝不调用 ``list_photos()`` 等全库查询
            兜底（旧"全不选仍显示全部"的双义契约退役）。
 
@@ -1327,13 +1359,23 @@ class MainWindow(QMainWindow):
             self._current_criteria = (
                 state.axes if state.has_axis_constraints else None
             )
+        elif (
+            state.person_name is not None
+            and set(state.selected_statuses) == {"pending", "approved"}
+        ):
+            # 锁定人员语境的两态全选（2.9.26：锁定轴仅展示待审核/已通过且
+            # 恒全勾）＝该人员语境的不限制——镜像保留人员/日期轴，与人员
+            # 筛选导出的 hold-point 契约一致；墙面查询仍走两态并集不变。
+            self._current_criteria = (
+                state.axes if state.has_axis_constraints else None
+            )
         elif len(state.selected_statuses) == 1:
             self._current_criteria = state.status_criteria(state.selected_statuses[0])
         else:
             self._current_criteria = None
         # 旧结果集的选区不得残留并作用于新结果（切换模式/条件一律清空）。
         self._photo_list.clearSelection()
-        self._refresh_photo_list()
+        self._refresh_photo_list(preserve_view_data=True)
 
     def _clear_all_filters(self) -> None:
         """统一清除入口：人员 + 状态（模式与勾选）+ 日期 + 识别批次。
@@ -1341,7 +1383,7 @@ class MainWindow(QMainWindow):
         FilterBar.clear 复位面板三轴并单次发射；批次下拉经 blockSignals 复
         位、不再各自触发查询（避免重复刷新）；清除后显示完整照片库、摘要
         与结果总数随刷新回填、旧选区一并清空（_on_filter_changed 内统一
-        clearSelection）。空结果页与筛选面板的清除按钮同走本入口。
+        clearSelection）。空结果页的「清除筛选」按钮走本入口。
         """
         combo = self._library_run_combo
         combo.blockSignals(True)
@@ -1723,7 +1765,8 @@ class MainWindow(QMainWindow):
         where the page reloaded itself before emitting; refreshing it again
         would rebuild the whole table a second time per click.
         """
-        self._filter_bar.set_persons(self._context.services.list_persons.execute())
+        roster = self._context.services.manage_people.roster()
+        self._filter_bar.set_roster(roster.people, roster.batches)
         if refresh_page and getattr(self, "_people_admin_page", None) is not None:
             self._people_admin_page.refresh()
 
@@ -1928,51 +1971,50 @@ class MainWindow(QMainWindow):
             return (state.axes,) if state.has_axis_constraints else ()
         return tuple(state.status_criteria(key) for key in state.selected_statuses)
 
-    def _refresh_photo_list(self) -> None:
-        """Reload photos from the repository into the model.
+    def _refresh_photo_list(self, *, preserve_view_data: bool = False) -> None:
+        """Reload photos and preserve reusable view data on filter-only changes.
 
-        Called after any task completes so newly-scanned or archived photos
-        surface without a manual refresh. Thumbnails load lazily via the
-        PhotoListController when the list view asks for them.
+        Data-mutation refreshes use the default full badge/thumbnail
+        invalidation. Status/person/date/run filtering passes ``True``: the
+        underlying recognition/image data did not change, so retained photos
+        need neither badge queries nor repeated cache-file probes.
         """
         # 追加轮 22：批次轴下拉随刷新重填（新扫描产生新运行；值扫描保持选择）。
         self._refresh_library_runs()
-        # 2.9.24 筛选三态（分支只读 FilterState 显式字段，不从元组形状反推）：
-        # 零选状态＝明确空集；自选 1..N＝逐状态并集（出现序去重）；全部状态
-        # ＝轴条件查询（无轴约束回退 list_all）。批次交集随其后叠加。
+        # 零选＝明确空集；部分勾选＝单次 SQL OR；全选＝不限制状态。识别
+        # 批次以相关 EXISTS 与其他轴取交集，避免为先求交集加载整批实体。
         state = self._filter_state
+        run_filter = getattr(self, "_library_run_filter_id", None)
         if state is not None and state.zero_status:
             photos: list[Photo] = []  # 自选零状态：绝不回退全库查询
         elif state is not None and not state.status_unrestricted:
-            photos = []
-            seen: set[UUID] = set()
-            for key in state.selected_statuses:
-                for photo in self._photo_list_controller.search_photos(
-                    state.status_criteria(key),
-                ):
-                    if photo.id is not None and photo.id not in seen:
-                        seen.add(photo.id)
-                        photos.append(photo)
+            statuses = tuple(
+                UNMATCHED if key == "unmatched" else MatchStatus(key)
+                for key in state.selected_statuses
+            )
+            photos = self._photo_list_controller.search_photos(
+                state.axes,
+                statuses=statuses,
+                recognition_run_id=run_filter,
+            )
         else:
             criteria_list = self._criteria_list_from_state(state)
-            photos = (
-                self._photo_list_controller.search_photos(criteria_list[0])
-                if criteria_list
-                else self._photo_list_controller.list_photos()
-            )
-        # 追加轮 22：照片库批次轴——选中具体运行时，墙面只显示该运行输入
-        # 快照内的照片（与其他筛选结果取交集；快照读 <50ms，可同步）。
-        run_filter = getattr(self, "_library_run_filter_id", None)
-        if run_filter is not None and photos:
-            run_photo_ids = set(
-                self._context.services.list_recognition_runs.list_run_photo_ids(
-                    run_filter,
+            if criteria_list:
+                photos = (
+                    self._photo_list_controller.search_photos(criteria_list[0])
+                    if run_filter is None
+                    else self._photo_list_controller.search_photos(
+                        criteria_list[0],
+                        recognition_run_id=run_filter,
+                    )
                 )
-            )
-            photos = [
-                photo for photo in photos
-                if photo.id is not None and photo.id in run_photo_ids
-            ]
+            elif run_filter is not None:
+                photos = self._photo_list_controller.search_photos(
+                    PhotoSearchCriteria(),
+                    recognition_run_id=run_filter,
+                )
+            else:
+                photos = self._photo_list_controller.list_photos()
         # 2.9.24：批次已显示在工具栏下拉；摘要展示整体条件时由面板统一呈现
         # 批次段（回填非筛选变化，不触发查询）。
         self._filter_bar.set_run_filter_part(
@@ -1986,17 +2028,67 @@ class MainWindow(QMainWindow):
         self._photos_by_id = {
             photo.id: photo for photo in photos if photo.id is not None
         }
-        self._photo_list_model.load_photos(photos)
+        photo_ids = list(self._photos_by_id)
+        cached_badges = (
+            self._photo_list_model.badges_for(photo_ids)
+            if preserve_view_data
+            else {}
+        )
+        uncached_photo_ids = [
+            photo_id for photo_id in photo_ids if photo_id not in cached_badges
+        ]
+        fresh_badges = self._photo_list_controller.status_badges(uncached_photo_ids)
+        self._photo_list_model.load_photos(
+            photos,
+            preserve_view_data=preserve_view_data,
+        )
         self._photo_list_model.set_status_badges(
-            self._photo_list_controller.status_badges(
-                [photo.id for photo in photos if photo.id is not None]
-            )
+            fresh_badges,
+            merge=preserve_view_data,
         )
         self._filter_bar.set_result_count(len(photos))
         self._update_status_counts()
         self._update_library_stats()
-        for photo in photos:
-            self._photo_list_controller.load_thumbnail(photo.id, photo.path.raw_path)  # type: ignore[arg-type]  # photo.id is UUID | None, guaranteed set by Photo.__post_init__
+        # modelReset 已登记可见区调度；此处不遍历整批结果访问文件系统。
+
+    @Slot()
+    def _schedule_visible_thumbnails(self, _change: object = None) -> None:
+        """Coalesce model/scroll/resize triggers without starving scrolling."""
+        timer = getattr(self, "_thumbnail_dispatch_timer", None)
+        if timer is not None and not timer.isActive():
+            timer.start()
+
+    @Slot()
+    def _load_visible_thumbnails(self) -> None:
+        """Resolve thumbnails only for the viewport and half a screen around it."""
+        view = self._photo_list
+        if not view.isVisible():
+            return
+        viewport_rect = view.viewport().rect()
+        prefetch_rect = viewport_rect.adjusted(
+            0,
+            -(viewport_rect.height() // 2),
+            0,
+            viewport_rect.height() // 2,
+        )
+        for row, photo in enumerate(self._photos_by_id.values()):
+            if photo.id is None or self._photo_list_model.has_thumbnail_result(photo.id):
+                continue
+            index = self._photo_list_model.index(row, 0)
+            if not view.visualRect(index).intersects(prefetch_rect):
+                continue
+            self._photo_list_controller.load_thumbnail(photo.id, photo.path.raw_path)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        """Schedule newly exposed thumbnails after viewport show/resize."""
+        view = getattr(self, "_photo_list", None)
+        if (
+            view is not None
+            and watched is view.viewport()
+            and event.type() in (QEvent.Type.Show, QEvent.Type.Resize)
+        ):
+            self._schedule_visible_thumbnails()
+        return super().eventFilter(watched, event)
 
     def _refresh_library_runs(self) -> None:
         """追加轮 22：照片库批次轴下拉重填（值扫描保持当前选择）。"""
@@ -2044,7 +2136,7 @@ class MainWindow(QMainWindow):
         self._library_run_filter_id = combo.itemData(index)
         self._render_batch_ops_state()
         self._photo_list.clearSelection()
-        self._refresh_photo_list()
+        self._refresh_photo_list(preserve_view_data=True)
 
     def _render_batch_ops_state(self) -> None:
         """批次操作菜单可用性（2.9.28 统一驱动）.
@@ -2100,47 +2192,27 @@ class MainWindow(QMainWindow):
         self._refresh_workspace_state()
 
     def _update_status_counts(self) -> None:
-        """回填状态复选框计数（参考图 M8；按当前人员/时间轴逐状态查询）.
+        """回填共享人员/日期/批次轴下四种状态的数据库聚合计数。
 
-        四次 push-down 查询（每状态一次，共享人员/时间轴）——轴条件取自
-        :class:`FilterState`（2.9.24：自选零状态时同样保留这些轴，绝不因状
-        态集合为空回退全库计数）；批次交集照常叠加。查询失败降级为清空计
-        数（仅状态文案），绝不阻塞照片墙刷新。
+        计数不读取当前勾选集：即使部分勾选或零勾选，仍分别显示四种状态在
+        其余轴下的命中量。查询失败仅撤下数字，不影响已加载的照片墙。
         """
-        counts: dict[str, int] = {}
         try:
             # ``None``（从未发射）＝无轴约束的全量口径（与旧行为一致）。
             state = self._filter_state or FilterState(None, None, None, ())
-            run_filter = getattr(self, "_library_run_filter_id", None)
-            run_photo_ids = (
-                set(
-                    self._context.services.list_recognition_runs.list_run_photo_ids(
-                        run_filter,
-                    )
-                )
-                if run_filter is not None
-                else None
+            counts = self._photo_list_controller.status_counts(
+                state.axes,
+                recognition_run_id=getattr(self, "_library_run_filter_id", None),
             )
-            for key in ("pending", "approved", "rejected", "unmatched"):
-                criteria = state.status_criteria(key)
-                matches = self._photo_list_controller.search_photos(criteria)
-                counts[key] = (
-                    sum(
-                        photo.id is not None and photo.id in run_photo_ids
-                        for photo in matches
-                    )
-                    if run_photo_ids is not None
-                    else len(matches)
-                )
         except Exception:  # noqa: BLE001 - UI boundary: counts degrade, never block
             counts = {}
         self._filter_bar.set_status_counts(counts or None)
 
     def _update_library_stats(self) -> None:
-        """回填页头全库统计（参考图 M2：共 N 张照片 · M 人；只读统计）."""
+        """用轻量 COUNT 回填全库统计；筛选结果数由模型列表独立提供."""
         try:
-            total_photos = len(self._photo_list_controller.list_photos())
-            total_persons = len(self._context.services.list_persons.execute())
+            total_photos = self._photo_list_controller.count_photos()
+            total_persons = self._context.services.list_persons.count_all()
         except Exception:  # noqa: BLE001 - UI boundary: stats degrade, never block
             return
         self._library_stats_label.setText(

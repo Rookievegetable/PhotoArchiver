@@ -285,7 +285,12 @@ PLUGIN_FAILURE_NO_DETAIL = "动作执行失败（未提供详细信息）。"
 # 闭合框内以灰色占位文字提示"该轴不设约束"。
 FILTER_PERSON_LABEL = "人员："
 FILTER_ALL_PERSONS = "全部人员"
-FILTER_PERSON_TOOLTIP = "按匹配的人员筛选照片；支持输入关键字即时搜索（如输入一个字即列出包含该字的人员）；未选择时显示全部。"
+FILTER_PERSON_TOOLTIP = "先选择名单批次以限定人员列表；再选择人员筛选照片。选择“全部人员（未锁定）”可解除人员筛选；支持输入关键字即时搜索。"
+FILTER_ROSTER_BATCH_LABEL = "名单批次："
+FILTER_ROSTER_BATCH_ALL = "全部名单批次"
+FILTER_ROSTER_BATCH_TOOLTIP = "先选择人员名单的导入批次，再从该批次中选择人员；批次仅限定人员选项。"
+FILTER_PERSON_UNLOCKED = "全部人员（未锁定）"
+FILTER_PERSON_UNLOCKED_TOOLTIP = "取消人员锁定，恢复显示全部人员对应的照片。"
 # 2.9.24 状态筛选语义重构 ＋ 2.9.25（Owner：只保留全选键与取消全选键）：
 # 勾选集驱动——「全选」＝不限制照片状态；「取消全选」＝明确零结果（绝不
 # 隐式回退全库）；部分勾选＝逐状态并集。
@@ -301,13 +306,15 @@ FILTER_STATUS_UNMATCHED = "未匹配"
 # 参考图 M8 右侧筛选面板（2026-10-30 视觉对齐；DEC-06 按图推翻＝状态复选框
 # 多选＋计数）。非破坏性新增键。
 FILTER_PANEL_TITLE = "筛选条件"
+FILTER_PANEL_PEOPLE_TITLE = "人员范围"
 FILTER_PANEL_STATUS_TITLE = "状态"
 FILTER_PANEL_TIME_TITLE = "拍摄时间"
 FILTER_STATUS_SELECTION_HINT = "「全选」＝不限制状态；「取消全选」＝结果为空；部分勾选按并集查询。"
 FILTER_STATUS_COUNT_FORMAT = "{label}（{count}）"
+FILTER_FROM_LABEL = "起始时间："
+FILTER_TO_LABEL = "截止时间："
 FILTER_FROM_TOOLTIP = "筛选捕获时间晚于此时刻（含）的照片。"
 FILTER_TO_TOOLTIP = "筛选捕获时间早于此时刻（含）的照片。"
-FILTER_CLEAR_BUTTON = "清除"
 
 # ---- 筛选栏 · 时间模式与摘要（Batch 4；2.9.24 增批次段与零选状态） ----
 FILTER_TIME_LABEL = "时间："
@@ -318,9 +325,11 @@ FILTER_SUMMARY_NONE = "未启用筛选"
 FILTER_SUMMARY_PERSON = "人员：{name}"
 FILTER_SUMMARY_STATUS = "状态：{name}"
 FILTER_SUMMARY_STATUS_NONE = "状态：未选择（结果为空）"
-FILTER_SUMMARY_TIME_FROM = "拍摄自 {date}"
-FILTER_SUMMARY_TIME_TO = "拍摄至 {date}"
-FILTER_SUMMARY_RUN = "批次：{name}"
+# 2.9.29 空间适配：时间两界恒成对出现（自定义模式同时展开起止），合并为一段；
+# 批次两类前缀区分（人员名单批次＝导入名单的批次轴，识别批次＝照片库批次轴）。
+FILTER_SUMMARY_TIME = "拍摄时间：{start} ~ {end}"
+FILTER_SUMMARY_ROSTER_BATCH = "人员名单批次：{name}"
+FILTER_SUMMARY_RUN = "识别批次：{name}"
 FILTER_SUMMARY_SEPARATOR = " · "
 FILTER_RESULT_COUNT = "{count} 张照片"
 FILTER_DATE_FORMAT = "%Y-%m-%d"
@@ -860,6 +869,20 @@ IMPORT_BATCH_STATUS_LABELS = {
 def import_batch_status_label(status: str) -> str:
     """Map an import batch status to its user-visible label (fallback: raw)."""
     return IMPORT_BATCH_STATUS_LABELS.get(status, status)
+
+
+FILTER_TOOLTIP_CURRENT = "当前：{value}"
+
+
+def filter_axis_tooltip(base: str, value: str) -> str:
+    """筛选控件悬停提示（2.9.29 空间适配）：说明＋当前完整选项.
+
+    侧栏宽度恒定时，长批次/人员名在闭合框内被裁切——悬停提示补全量。
+    ``value`` 为空（如无选中）时仅返回基础说明。
+    """
+    if not value:
+        return base
+    return f"{base}\n{FILTER_TOOLTIP_CURRENT.format(value=value)}"
 
 
 def import_batch_entry_label(

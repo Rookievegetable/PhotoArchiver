@@ -8,9 +8,17 @@
 DetectDuplicatesService 同模式；无序列化落地故无冗余）。
 """
 
+from collections.abc import Sequence
+from uuid import UUID
+
 from loguru import logger
 
-from photo_archiver.domain import Photo, PhotoSearchCriteria
+from photo_archiver.domain import (
+    MatchStatus,
+    Photo,
+    PhotoSearchCriteria,
+    UnmatchedSentinel,
+)
 from photo_archiver.domain.repositories import PhotoRepository
 
 
@@ -34,26 +42,63 @@ class SearchPhotosService:
         """
         self._photo_repository = photo_repository
 
-    def execute(self, criteria: PhotoSearchCriteria) -> list[Photo]:
+    def execute(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        statuses: Sequence[MatchStatus | UnmatchedSentinel] | None = None,
+        recognition_run_id: UUID | None = None,
+    ) -> list[Photo]:
         """Return photos matching every supplied criterion (AND combination).
 
-        Args:
-            criteria: The ``PhotoSearchCriteria`` carrying optional person_id /
-                match_status / captured_from / captured_to axes. All-None
-                criteria matches every photo (equivalent to ``list_all`` but
-                routed through the same search contract for UI consistency).
-
-        Returns:
-            A list of matching ``Photo`` aggregates ordered by ``created_at``
-            then ``id`` for stable presentation. Empty when no photo matches.
+        ``statuses`` pushes a multi-state OR down to the repository instead of
+        hydrating one result list per state in Presentation. The run axis is an
+        input-snapshot intersection and never changes status/person semantics.
         """
-        results = self._photo_repository.search(criteria)
+        if statuses is None and recognition_run_id is None:
+            # Keep the original call shape for light-weight repository test
+            # doubles that only implement the original Protocol method.
+            results = self._photo_repository.search(criteria)
+        else:
+            results = self._photo_repository.search(
+                criteria,
+                statuses=statuses,
+                recognition_run_id=recognition_run_id,
+            )
         logger.info(
-            "SearchPhotosService: person_id={} status={} from={} to={} matched {} photo(s)",
+            "SearchPhotosService: person_id={} status={} statuses={} run={} "
+            "from={} to={} matched {} photo(s)",
             criteria.person_id,
             criteria.match_status,
+            statuses,
+            recognition_run_id,
             criteria.captured_from,
             criteria.captured_to,
             len(results),
         )
         return results
+
+    def count_all(self) -> int:
+        """Return the full-library count without hydrating a photo list."""
+        return self._photo_repository.count_all()
+
+    def count_by_status(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        recognition_run_id: UUID | None = None,
+    ) -> dict[str, int]:
+        """Return all four state counts in one repository aggregation call."""
+        counts = self._photo_repository.count_by_status(
+            criteria,
+            recognition_run_id=recognition_run_id,
+        )
+        logger.info(
+            "SearchPhotosService: status counts person_id={} run={} from={} to={}: {}",
+            criteria.person_id,
+            recognition_run_id,
+            criteria.captured_from,
+            criteria.captured_to,
+            counts,
+        )
+        return counts

@@ -364,17 +364,19 @@ def test_person_date_status_triple_filtered_export_csv(qtbot, tmp_path, monkeypa
     window, _, seeded = _make_window(qtbot, tmp_path)
     _select_person(window, seeded["alice_id"])
     _set_date(window, frm=(2024, 1, 1, 0, 0, 0), to=(2024, 12, 31, 23, 59, 59))
-    _select_status(window, 2)  # Rejected
+    # 2.9.26 锁定语义：锁定人员时状态轴仅 pending/approved 可组合（rejected/
+    # unmatched 对已匹配人员不可达）——三轴排除性空结果改用 Approved 验证。
+    _select_status(window, 1)  # Approved
     criteria = window._current_criteria
     assert criteria.person_id == seeded["alice_id"]
-    assert criteria.match_status.value == "rejected"
+    assert criteria.match_status.value == "approved"
     assert criteria.captured_to is not None
 
     _run_export(qtbot, window, tmp_path / "triple.csv", "csv", monkeypatch)
 
     sections = _sections(_read_csv(tmp_path / "triple.csv"))
     # UI-01 approved-only 口径：alice_party 对 Alice 只有 rejected/pending 行，
-    # 不再计入人员轴主集 → 主集与 matches（F4 跟随主集）均为空。
+    # 不满足 approved 状态轴 → 主集与 matches（F4 跟随主集）均为空。
     assert sections["photos"] == []
     assert sections["matches"] == []
     flat = {cell for row in _read_csv(tmp_path / "triple.csv") for cell in row}

@@ -32,6 +32,14 @@ class PersonRepository(Protocol):
     def list_all(self) -> list[Person]:
         """Return all known people."""
 
+    def count_all(self) -> int:
+        """Return the roster size without requiring entity hydration.
+
+        SQL-backed repositories override this compatibility fallback with a
+        lightweight ``COUNT(*)`` query.
+        """
+        return len(self.list_all())
+
     def max_roster_order(self) -> int | None:
         """Return the largest confirmed roster order, or None when unset.
 

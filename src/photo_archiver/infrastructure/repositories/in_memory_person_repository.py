@@ -76,6 +76,10 @@ class InMemoryPersonRepository(PersonRepository):
             )
         return sorted(self._people_by_id.values(), key=sort_key)
 
+    def count_all(self) -> int:
+        """Return the number of stored people without copying the list."""
+        return len(self._people_by_id)
+
     def max_roster_order(self) -> int | None:
         """Return the largest confirmed roster order (None when nobody has one)."""
         orders = [

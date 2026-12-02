@@ -128,9 +128,10 @@ def test_bulk_import_1200_rows_persists_refreshes_and_dedupes(
 
     # 真实 UI 刷新：筛选栏人员轴包含导入人员（1200 个真实条目，无占位项）。
     person_combo = window._filter_bar._person_combo
-    qtbot.waitUntil(lambda: person_combo.count() == ROW_COUNT, timeout=30000)
-    assert person_combo.itemText(0) == "批量人员_0001"
-    assert person_combo.itemText(ROW_COUNT - 1) == "批量人员_1200"
+    # 2.9.26：下拉含「全部人员（未锁定）」首项，真实条目数＝ROW_COUNT+1。
+    qtbot.waitUntil(lambda: person_combo.count() == ROW_COUNT + 1, timeout=30000)
+    assert person_combo.itemText(1) == "批量人员_0001"  # 0＝未锁定项（2.9.26）
+    assert person_combo.itemText(ROW_COUNT) == "批量人员_1200"  # 索引随未锁定项后移
 
     # ---- 第二次导入：B14 跨批幂等——0 新建 / 1200 合并 / 0 跳过 / 0 错误 ----
     results = _trigger_import(window, people_txt, monkeypatch)

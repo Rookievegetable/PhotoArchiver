@@ -126,3 +126,31 @@ def test_status_badges_round_trip_and_clear_on_reload(qtbot) -> None:
 
     model.load_photos([photo_a])
     assert model.index(0, 0).data(STATUS_BADGE_ROLE) is None
+
+
+def test_filter_reload_preserves_only_retained_badge_and_thumbnail_results(qtbot) -> None:
+    """筛选重排复用保留照片的数据，移除项不滞留，默认数据刷新仍清空。"""
+    from photo_archiver.presentation.views.photo_list_model import STATUS_BADGE_ROLE
+
+    model = PhotoListModel()
+    photo_a = _make_photo("a.jpg")
+    photo_b = _make_photo("b.jpg")
+    photo_c = _make_photo("c.jpg")
+    model.load_photos([photo_a, photo_b])
+    model.set_status_badges({photo_a.id: "旧 A", photo_b.id: "可复用 B"})
+    thumbnail_b = Path("/cache/b.jpg")
+    model.set_thumbnail(photo_b.id, thumbnail_b)
+    model.set_thumbnail(photo_a.id, None)  # 完成过的失败查询也可复用
+
+    model.load_photos([photo_b, photo_c], preserve_view_data=True)
+
+    assert model.index(0, 0).data(STATUS_BADGE_ROLE) == "可复用 B"
+    assert model.index(0, 0).data(THUMBNAIL_ROLE) == thumbnail_b
+    assert model.index(1, 0).data(STATUS_BADGE_ROLE) is None
+    assert model.has_thumbnail_result(photo_b.id)
+    assert not model.has_thumbnail_result(photo_a.id)
+    assert not model.has_thumbnail_result(photo_c.id)
+
+    model.load_photos([photo_b])
+    assert model.index(0, 0).data(STATUS_BADGE_ROLE) is None
+    assert not model.has_thumbnail_result(photo_b.id)

@@ -419,7 +419,7 @@ def test_order_only_people_change_skips_filter_axis_and_snapshot(workspace, monk
     workspace.query.reset_mock()
     filter_refresh = Mock()
     page_refresh = Mock()
-    monkeypatch.setattr(window._filter_bar, "set_persons", filter_refresh)
+    monkeypatch.setattr(window._filter_bar, "set_roster", filter_refresh)  # 2.9.26 名单批次轴
     monkeypatch.setattr(window._people_admin_page, "refresh", page_refresh)
 
     window._on_people_changed(False)
@@ -436,7 +436,7 @@ def test_structural_people_change_skips_the_pages_own_second_refresh(workspace, 
     workspace.query.reset_mock()
     filter_refresh = Mock()
     page_refresh = Mock()
-    monkeypatch.setattr(window._filter_bar, "set_persons", filter_refresh)
+    monkeypatch.setattr(window._filter_bar, "set_roster", filter_refresh)  # 2.9.26 名单批次轴
     monkeypatch.setattr(window._people_admin_page, "refresh", page_refresh)
 
     window._on_people_changed(True)

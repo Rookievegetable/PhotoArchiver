@@ -112,7 +112,7 @@ def test_excel_import_from_main_window_persists_and_refreshes_ui(
     import time
 
     deadline = time.monotonic() + 20
-    while person_combo.itemText(0) != "Alice" or person_combo.itemText(1) != "Bob":
+    while person_combo.itemText(1) != "Alice" or person_combo.itemText(2) != "Bob":  # 0＝未锁定项（2.9.26）
         if time.monotonic() > deadline:
             pytest.fail(
                 "person combo never refreshed after import: "
@@ -123,8 +123,8 @@ def test_excel_import_from_main_window_persists_and_refreshes_ui(
         qtbot.wait(50)
 
     assert person_combo.placeholderText() == "全部人员"
-    assert person_combo.currentIndex() == -1  # unselected = no constraint
-    assert person_combo.count() == 2  # Alice + Bob — real entries only
+    assert person_combo.currentIndex() == 0  # 2.9.26：未选中＝「全部人员（未锁定）」项＝无约束
+    assert person_combo.count() == 3  # 未锁定项 + Alice + Bob（2.9.26）
 
 
 def test_second_import_refreshes_the_people_page_without_restart(

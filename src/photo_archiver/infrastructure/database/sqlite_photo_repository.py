@@ -11,6 +11,7 @@ from photo_archiver.domain import (
     PhotoPath,
     PhotoRepository,
     PhotoSearchCriteria,
+    UNMATCHED,
     UnmatchedSentinel,
 )
 from photo_archiver.infrastructure.database.sqlite_connection import SQLiteConnectionProvider
@@ -22,6 +23,63 @@ from photo_archiver.infrastructure.database.sqlite_mappers import (
 
 # ADR-029 先例：SQLite 绑定参数上限规避——IN 子句按 500 参数分块。
 _SQLITE_PARAMETER_CHUNK = 500
+
+
+def _axis_predicates(
+    criteria: PhotoSearchCriteria,
+    recognition_run_id: UUID | None,
+) -> tuple[list[str], list[str]]:
+    """Build photo-local date/run predicates shared by search and counts."""
+    clauses: list[str] = []
+    params: list[str] = []
+    if criteria.captured_from is not None:
+        clauses.append("p.captured_at >= ?")
+        params.append(datetime_to_text(criteria.captured_from))
+    if criteria.captured_to is not None:
+        clauses.append("p.captured_at <= ?")
+        params.append(datetime_to_text(criteria.captured_to))
+    if recognition_run_id is not None:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM recognition_run_photos rp "
+            "WHERE rp.photo_id = p.id AND rp.run_id = ?)"
+        )
+        params.append(str(recognition_run_id))
+    return clauses, params
+
+
+def _status_predicate(
+    status: MatchStatus | UnmatchedSentinel,
+    person_id: UUID | None,
+) -> tuple[str, list[str]]:
+    """Express one legacy single-status search as an existential predicate.
+
+    Keeping person and status in the same correlated ``rr`` row is essential:
+    the person axis is approved-only, so person + non-approved status is empty
+    just as it was under the former single JOIN. UNMATCHED means no recognition
+    rows at all and is therefore incompatible with a locked person.
+    """
+    if isinstance(status, UnmatchedSentinel):
+        if person_id is not None:
+            return "1 = 0", []
+        return (
+            "NOT EXISTS (SELECT 1 FROM recognition_results ru "
+            "WHERE ru.photo_id = p.id)",
+            [],
+        )
+    if not isinstance(status, MatchStatus):
+        raise TypeError(f"unsupported photo status filter: {status!r}")
+    if person_id is not None:
+        return (
+            "EXISTS (SELECT 1 FROM recognition_results rr "
+            "WHERE rr.photo_id = p.id AND rr.person_id = ? "
+            "AND rr.status = ? AND rr.status = ?)",
+            [str(person_id), MatchStatus.APPROVED.value, status.value],
+        )
+    return (
+        "EXISTS (SELECT 1 FROM recognition_results rr "
+        "WHERE rr.photo_id = p.id AND rr.status = ?)",
+        [status.value],
+    )
 
 
 class SQLitePhotoRepository(PhotoRepository):
@@ -179,6 +237,12 @@ class SQLitePhotoRepository(PhotoRepository):
             rows = connection.execute("SELECT * FROM photos ORDER BY created_at, id").fetchall()
         return [photo_from_row(row) for row in rows]
 
+    def count_all(self) -> int:
+        """Return the library size with a scalar aggregate query."""
+        with self._connection_provider.connect() as connection:
+            row = connection.execute("SELECT COUNT(*) AS n FROM photos").fetchone()
+        return int(row["n"])
+
     def list_by_folder_id(self, folder_id: UUID) -> list[Photo]:
         """Return photos belonging to the given folder."""
         with self._connection_provider.connect() as connection:
@@ -188,57 +252,95 @@ class SQLitePhotoRepository(PhotoRepository):
             ).fetchall()
         return [photo_from_row(row) for row in rows]
 
-    def search(self, criteria: PhotoSearchCriteria) -> list[Photo]:
-        """Return photos matching every supplied criterion (AND combination).
+    def search(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        statuses: Sequence[MatchStatus | UnmatchedSentinel] | None = None,
+        recognition_run_id: UUID | None = None,
+    ) -> list[Photo]:
+        """Return photos matching all axes, with selected states ORed in SQL.
 
-        SQLite 下推：动态拼 WHERE + 可选 JOIN recognition_results。person_id 与
-        match_status 均涉 recognition_results，走同一 JOIN（person_id 过滤 person_id
-        列、match_status 过滤 status 列）。captured_from/to 走 photos.captured_at
-        区间。SQL 仅在本 infrastructure/database 层（ADR-004），参数化防注入。
-
-        识别轴 JOIN 用 ``SELECT DISTINCT p.*`` 去重（ADR-036 D6）：一张照片多张
-        人脸（多条 recognition_results 行）时结果只出现一次。``match_status``
-        传 ``UNMATCHED`` 哨兵时改走 ``LEFT JOIN ... IS NULL``，反向选择完全无
-        识别结果的照片（此时行天然唯一，无需去重）；与 person_id 组合在语义上
-        矛盾（命中人物要求存在识别行），恒返回空表。
-
-        UI-01（Owner 决策）：person 轴只认**已批准归属**——条件为
-        ``person_id = ? AND status = 'approved'``，与归档口径
-        （``list_approved_by_person``）一致。pending 行携带 matcher 猜测身份，
-        不得作为人员照片墙/导出的归属依据。与 ``match_status`` 组合时同一
-        ``rr`` 行须同时满足两轴条件：approved 行的 status 不再是其他值，故
-        ``person + 非 approved match_status`` 组合恒返回空表（与"命中人物要求
-        存在识别行"的既有组合语义同构）。
+        The former JOIN + DISTINCT semantics are expressed with correlated
+        EXISTS predicates instead. This keeps multi-face photos unique without
+        hydrating one list per selected state, preserves the same-record
+        person/status constraint, and gives every mode the same stable
+        ``created_at, id`` ordering. An explicitly empty ``statuses`` sequence
+        returns no rows without opening a database connection.
         """
-        clauses: list[str] = []
-        params: list[str] = []
-        unmatched = isinstance(criteria.match_status, UnmatchedSentinel)
-        join_needed = criteria.person_id is not None or criteria.match_status is not None
-        if criteria.person_id is not None:
-            clauses.append("rr.person_id = ? AND rr.status = ?")
-            params.append(str(criteria.person_id))
-            params.append(MatchStatus.APPROVED.value)
-        if unmatched:
-            clauses.append("rr.photo_id IS NULL")
-        elif isinstance(criteria.match_status, MatchStatus):
-            clauses.append("rr.status = ?")
-            params.append(criteria.match_status.value)
-        if criteria.captured_from is not None:
-            clauses.append("p.captured_at >= ?")
-            params.append(datetime_to_text(criteria.captured_from))
-        if criteria.captured_to is not None:
-            clauses.append("p.captured_at <= ?")
-            params.append(datetime_to_text(criteria.captured_to))
+        if statuses is not None and criteria.match_status is not None:
+            raise ValueError("statuses and criteria.match_status are mutually exclusive")
+        if statuses is not None and not statuses:
+            return []
+        selected_statuses = (
+            statuses
+            if statuses is not None
+            else (criteria.match_status,)
+            if criteria.match_status is not None
+            else None
+        )
+        clauses, params = _axis_predicates(criteria, recognition_run_id)
+        if selected_statuses is None:
+            if criteria.person_id is not None:
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM recognition_results rr "
+                    "WHERE rr.photo_id = p.id AND rr.person_id = ? AND rr.status = ?)"
+                )
+                params.extend((str(criteria.person_id), MatchStatus.APPROVED.value))
+        else:
+            state_clauses: list[str] = []
+            for status in selected_statuses:
+                predicate, predicate_params = _status_predicate(
+                    status,
+                    criteria.person_id,
+                )
+                state_clauses.append(predicate)
+                params.extend(predicate_params)
+            clauses.append(f"({' OR '.join(state_clauses)})")
         where = " AND ".join(clauses) if clauses else "1 = 1"
-        sql = "SELECT DISTINCT p.* FROM photos p" if join_needed else "SELECT p.* FROM photos p"
-        if unmatched:
-            sql += " LEFT JOIN recognition_results rr ON rr.photo_id = p.id"
-        elif join_needed:
-            sql += " JOIN recognition_results rr ON rr.photo_id = p.id"
-        sql += f" WHERE {where} ORDER BY p.created_at, p.id"
+        sql = f"SELECT p.* FROM photos p WHERE {where} ORDER BY p.created_at, p.id"
         with self._connection_provider.connect() as connection:
             rows = connection.execute(sql, tuple(params)).fetchall()
         return [photo_from_row(row) for row in rows]
+
+    def count_by_status(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        recognition_run_id: UUID | None = None,
+    ) -> dict[str, int]:
+        """Return four independent state counts from one scalar SQL row.
+
+        No recognition GROUP BY is used: duplicate rows and multi-state photos
+        must follow the same existential semantics as ``search``. Conditional
+        SUMs over the photo table count each photo at most once per state while
+        still allowing it to contribute to several different states.
+        """
+        if criteria.match_status is not None:
+            raise ValueError("count_by_status expects criteria without match_status")
+        clauses, axis_params = _axis_predicates(criteria, recognition_run_id)
+        selections: list[str] = []
+        status_params: list[str] = []
+        statuses = (
+            ("pending", MatchStatus.PENDING),
+            ("approved", MatchStatus.APPROVED),
+            ("rejected", MatchStatus.REJECTED),
+            ("unmatched", UNMATCHED),
+        )
+        for key, status in statuses:
+            predicate, predicate_params = _status_predicate(status, criteria.person_id)
+            selections.append(
+                f"COALESCE(SUM(CASE WHEN {predicate} THEN 1 ELSE 0 END), 0) AS {key}"
+            )
+            status_params.extend(predicate_params)
+        where = " AND ".join(clauses) if clauses else "1 = 1"
+        sql = f"SELECT {', '.join(selections)} FROM photos p WHERE {where}"
+        with self._connection_provider.connect() as connection:
+            row = connection.execute(
+                sql,
+                tuple([*status_params, *axis_params]),
+            ).fetchone()
+        return {key: int(row[key]) for key, _status in statuses}
 
     def list_by_ids(self, photo_ids: Sequence[UUID]) -> list[Photo]:
         """Return the photos with the given ids, preserving input order.

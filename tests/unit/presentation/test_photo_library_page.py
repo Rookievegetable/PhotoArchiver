@@ -512,24 +512,60 @@ def test_library_page_header_shows_title_and_stats(library) -> None:
     )
 
 
+def test_filter_card_matches_content_height_and_scrolls_in_short_window(
+    library,
+    qtbot,
+) -> None:
+    """筛选卡片与内容区上下对齐；矮窗口仅中间控件区出现滚动。"""
+    window = library.window
+    panel_card = window._filter_bar.parentWidget()
+    content = window._photo_list_stack.parentWidget()
+    window.resize(1200, 800)
+    qtbot.wait(0)
+
+    assert abs(panel_card.geometry().top() - content.geometry().top()) <= 1
+    assert abs(panel_card.geometry().bottom() - content.geometry().bottom()) <= 1
+    assert window._filter_bar._scroll_area.height() > 300
+
+    window._filter_bar._time_mode_combo.setCurrentIndex(1)
+    window.resize(1000, 400)
+    qtbot.wait(20)
+
+    assert abs(panel_card.geometry().top() - content.geometry().top()) <= 1
+    assert abs(panel_card.geometry().bottom() - content.geometry().bottom()) <= 1
+    assert window._filter_bar._scroll_area.verticalScrollBar().maximum() > 0, (
+        f"window={window.height()}, card={panel_card.height()}, "
+        f"bar={window._filter_bar.height()}, "
+        f"scroll={window._filter_bar._scroll_area.height()}, "
+        f"content={window._filter_bar._scroll_area.widget().height()}, "
+        f"hint={window._filter_bar._scroll_area.widget().sizeHint().height()}"
+    )
+    assert window._filter_bar._panel_title.isVisible()
+    assert window._filter_bar._count_label.isVisible()
+    assert window._filter_bar._summary_label.isVisible()
+
+
 def test_multi_status_filter_merges_union_results(library, monkeypatch) -> None:
-    """DEC-06 并集语义保持（2.9.24 经 FilterState 表达）：自选多状态 =
-    各状态查询并集（按首发状态序去重）。"""
+    """自选多状态在一次控制器查询中下推 OR，不再逐状态拼接。"""
     from photo_archiver.domain import MatchStatus
     from photo_archiver.presentation.filter_state import FilterState
 
     window = library.window
     photo_a = Photo(path=PhotoPath("photos/a.jpg"), folder_id=None, original_name="a.jpg")
     photo_b = Photo(path=PhotoPath("photos/b.jpg"), folder_id=None, original_name="b.jpg")
+    calls = []
 
-    def search(criteria):
-        return [photo_a] if criteria.match_status is MatchStatus.PENDING else [photo_b]
+    def search(criteria, *, statuses=None, recognition_run_id=None):
+        calls.append((criteria, statuses, recognition_run_id))
+        return [photo_a, photo_b]
 
     monkeypatch.setattr(window._photo_list_controller, "search_photos", search)
     window._on_filter_changed(FilterState(
         None, None, None, ("pending", "approved"),
     ))
 
+    assert len(calls) == 1
+    assert calls[0][1] == (MatchStatus.PENDING, MatchStatus.APPROVED)
     assert window._photo_list_model.rowCount() == 2
     assert window._current_criteria is None  # 多选不落入单条镜像（导出语义诚实）
     assert window._filter_state.zero_status is False
@@ -550,20 +586,151 @@ def test_single_status_state_keeps_single_criteria_mirror(library, monkeypatch) 
 
 
 def test_status_counts_backfilled_from_shared_axes(library, monkeypatch) -> None:
-    """参考图 M8：状态复选框计数按当前人员/时间轴逐状态回填。"""
-    from photo_archiver.domain import PhotoSearchCriteria
+    """四种状态计数由一次聚合调用回填，且不加载匹配照片列表。"""
+    expected = {"pending": 3, "approved": 2, "rejected": 1, "unmatched": 4}
+    status_counts = Mock(return_value=expected)
+    window = library.window
+    monkeypatch.setattr(window._photo_list_controller, "status_counts", status_counts)
+    search = Mock(side_effect=AssertionError("counts must not run per-state photo searches"))
+    monkeypatch.setattr(window._photo_list_controller, "search_photos", search)
+
+    window._update_status_counts()
+
+    status_counts.assert_called_once()
+    assert window._filter_bar._status_counts == expected
+    search.assert_not_called()
+
+
+def test_status_count_failure_degrades_labels_without_blocking_wall(
+    library,
+    monkeypatch,
+) -> None:
+    """聚合查询异常只撤下计数，照片墙仍使用已返回的筛选结果。"""
+    from photo_archiver.presentation.filter_state import FilterState
 
     window = library.window
-    seen: list[PhotoSearchCriteria] = []
+    photo = Photo(path=PhotoPath("photos/a.jpg"), original_name="a.jpg")
+    monkeypatch.setattr(
+        window._photo_list_controller,
+        "search_photos",
+        Mock(return_value=[photo]),
+    )
+    monkeypatch.setattr(
+        window._photo_list_controller,
+        "status_counts",
+        Mock(side_effect=OSError("database unavailable")),
+    )
 
-    def search(criteria):
-        seen.append(criteria)
-        return [Photo(path=PhotoPath("photos/a.jpg"), folder_id=None, original_name="a.jpg")]
+    window._on_filter_changed(FilterState(None, None, None, ("pending",)))
 
-    monkeypatch.setattr(window._photo_list_controller, "search_photos", search)
-    window._update_status_counts()
-    assert len(seen) == 4  # 四状态各一次 push-down 查询
-    assert len(window._filter_bar._status_counts) == 4
+    assert window._photo_list_model.rowCount() == 1
+    assert window._filter_bar._status_counts == {}
+    assert window._filter_bar.result_count == 1
+
+
+def test_library_stats_use_scalar_counts_not_full_entity_lists(library, monkeypatch) -> None:
+    """页头全库统计不得因刷新而读取完整照片/人员列表。"""
+    window = library.window
+    count_photos = Mock(return_value=1234)
+    count_persons = Mock(return_value=56)
+    monkeypatch.setattr(window._photo_list_controller, "count_photos", count_photos)
+    monkeypatch.setattr(window._context.services.list_persons, "count_all", count_persons)
+    monkeypatch.setattr(
+        window._photo_list_controller,
+        "list_photos",
+        Mock(side_effect=AssertionError("stats must not call list_photos")),
+    )
+    monkeypatch.setattr(
+        window._context.services.list_persons,
+        "execute",
+        Mock(side_effect=AssertionError("stats must not hydrate the roster")),
+    )
+
+    window._update_library_stats()
+
+    assert window._library_stats_label.text() == text.LIBRARY_PAGE_STATS.format(
+        photos=1234,
+        persons=56,
+    )
+    count_photos.assert_called_once_with()
+    count_persons.assert_called_once_with()
+
+
+def test_filter_refresh_reuses_badges_for_retained_photos(library, monkeypatch) -> None:
+    """只有新进入结果的照片查询徽章；数据刷新仍重新读取全部徽章。"""
+    from photo_archiver.presentation.filter_state import FilterState
+    from photo_archiver.presentation.views.photo_list_model import STATUS_BADGE_ROLE
+
+    window = library.window
+    photos = [
+        Photo(path=PhotoPath(f"photos/{key}.jpg"), original_name=f"{key}.jpg")
+        for key in ("a", "b", "c")
+    ]
+    badges = Mock(side_effect=lambda ids: {pid: f"徽章-{pid}" for pid in ids})
+    monkeypatch.setattr(window._photo_list_controller, "status_badges", badges)
+    monkeypatch.setattr(
+        window._photo_list_controller,
+        "list_photos",
+        Mock(return_value=photos[:2]),
+    )
+    window._refresh_photo_list()
+    assert badges.call_args.args[0] == [photos[0].id, photos[1].id]
+    cached_b = window._photo_list_model.index(1, 0).data(STATUS_BADGE_ROLE)
+
+    badges.reset_mock()
+    monkeypatch.setattr(
+        window._photo_list_controller,
+        "search_photos",
+        Mock(return_value=photos[1:]),
+    )
+    window._on_filter_changed(FilterState(None, None, None, ("pending",)))
+
+    assert badges.call_args.args[0] == [photos[2].id]
+    assert window._photo_list_model.index(0, 0).data(STATUS_BADGE_ROLE) == cached_b
+    assert window._photo_list_model.index(1, 0).data(STATUS_BADGE_ROLE) is not None
+
+    badges.reset_mock()
+    window._refresh_photo_list()  # 非筛选的数据变更刷新不复用旧状态
+    assert badges.call_args.args[0] == [photos[1].id, photos[2].id]
+
+
+def test_thumbnail_requests_are_limited_to_visible_range_and_follow_scroll(
+    library,
+    monkeypatch,
+    qtbot,
+) -> None:
+    """大结果集只请求可见区及附近缩略图，滚到底部后加载末尾照片。"""
+    window = library.window
+    photos = [
+        Photo(path=PhotoPath(f"photos/p{row}.jpg"), original_name=f"p{row}.jpg")
+        for row in range(200)
+    ]
+    monkeypatch.setattr(
+        window._photo_list_controller,
+        "list_photos",
+        Mock(return_value=photos),
+    )
+    loader = window._photo_list_controller.load_thumbnail
+    window._refresh_photo_list()
+    window._thumbnail_dispatch_timer.stop()
+    loader.reset_mock()
+    qtbot.wait(0)
+
+    window._load_visible_thumbnails()
+
+    first_requests = {call.args[0] for call in loader.call_args_list}
+    assert 0 < len(first_requests) < len(photos)
+
+    loader.reset_mock()
+    scrollbar = window._photo_list.verticalScrollBar()
+    scrollbar.setValue(scrollbar.maximum())
+    qtbot.wait(0)
+    window._thumbnail_dispatch_timer.stop()
+    window._load_visible_thumbnails()
+
+    last_requests = {call.args[0] for call in loader.call_args_list}
+    assert last_requests
+    assert photos[-1].id in last_requests
 
 
 def test_generic_next_step_button_retired_from_photo_library(library) -> None:
@@ -650,21 +817,22 @@ def test_show_all_statuses_action_restores_results_keeps_conditions(
         window._photo_list_controller, "list_photos", Mock(return_value=[photo]),
     )  # 页头统计共用 list_photos；轴查询路径由 seen 断言
 
-    def search(criteria):
+    def search(criteria, *, statuses=None, recognition_run_id=None):
         seen.append(criteria)
         return [photo]
 
     monkeypatch.setattr(window._photo_list_controller, "search_photos", search)
     bar = window._filter_bar
     bar.set_persons([_make_person("Alice")])
-    bar._person_combo.setCurrentIndex(0)
+    bar._person_combo.setCurrentIndex(1)  # 锁定 Alice（0＝未锁定项）
     bar._time_mode_combo.setCurrentIndex(1)
     _uncheck_all_statuses(window)
     assert window._photo_list_stack.currentIndex() == 4  # 零状态页
 
     window._empty_show_all_button.click()
 
-    assert window._filter_state.status_unrestricted  # 恢复全选＝不限制状态
+    # 锁定语境的「显示全部状态」＝两可见状态恢复全勾（pending/approved）。
+    assert window._filter_state.selected_statuses == ("pending", "approved")
     state = window._filter_state
     assert state.zero_status is False
     assert state.person_id is not None  # 人员轴保留
@@ -700,7 +868,14 @@ def test_filter_change_clears_stale_selection(library, monkeypatch) -> None:
 
 
 def test_unified_clear_resets_person_status_date_and_batch(library, monkeypatch) -> None:
-    """验收 5：统一清除＝人员+状态模式+日期+批次一次协调、单次刷新。"""
+    """统一空态清除逻辑：五类条件一次复位，照片墙/摘要单次刷新。"""
+    from photo_archiver.application.dtos.people_admin import ImportBatchSummary
+    from photo_archiver.domain import RecognitionRun
+    from photo_archiver.domain.entities.import_batch import (
+        BATCH_STATUS_CONFIRMED,
+        ImportBatch,
+    )
+
     window = library.window
     library.state.value = READY
     window._refresh_workspace_state()
@@ -708,40 +883,61 @@ def test_unified_clear_resets_person_status_date_and_batch(library, monkeypatch)
     list_photos = Mock(return_value=[photo])
     monkeypatch.setattr(window._photo_list_controller, "list_photos", list_photos)
     monkeypatch.setattr(
-        window._photo_list_controller, "search_photos", Mock(return_value=[]),
+        window._photo_list_controller, "search_photos", Mock(return_value=[photo]),
     )
     refresh_calls: list[int] = []
     original_refresh = window._refresh_photo_list
 
-    def counting_refresh():
+    def counting_refresh(*, preserve_view_data=False):
         refresh_calls.append(1)
-        original_refresh()
+        original_refresh(preserve_view_data=preserve_view_data)
 
     monkeypatch.setattr(window, "_refresh_photo_list", counting_refresh)
-    from photo_archiver.domain import RecognitionRun
-
     run = RecognitionRun(parameters={})
     window._context.repositories.recognition_runs.add_run(run)
+    monkeypatch.setattr(
+        window._context.services.list_recognition_runs,
+        "list_run_photo_ids",
+        Mock(return_value={photo.id}),
+    )
+    roster_batch = ImportBatch(
+        file_name="名单.xlsx",
+        file_hash="roster-hash",
+        source_type="excel",
+        status=BATCH_STATUS_CONFIRMED,
+    )
+    person = _make_person("Alice")
+    person.source_batch_id = roster_batch.id
     bar = window._filter_bar
-    bar.set_persons([_make_person("Alice")])
-    bar._person_combo.setCurrentIndex(0)
-    bar._time_mode_combo.setCurrentIndex(1)
+    bar.set_roster(
+        [person], [ImportBatchSummary(batch=roster_batch, person_count=1)],
+    )
+    bar._roster_batch_combo.setCurrentIndex(1)  # 名单批次
+    bar._person_combo.setCurrentIndex(1)  # 锁定 Alice（0＝未锁定项）
+    bar._status_checks["approved"].setChecked(False)  # 状态仅选待审核
+    bar._time_mode_combo.setCurrentIndex(1)  # 自定义时间
     combo = window._library_run_combo
     window._refresh_photo_list()  # 下拉重建后包含真实运行
-    _select_run(window, run)  # 真实路径选中批次（触发刷新）
+    _select_run(window, run)  # 识别批次（触发刷新）
+    assert window._photo_list_model.rowCount() == 1  # 清除前结果非空
+    assert bar.result_count == 1
     refresh_calls.clear()
 
-    before = len(refresh_calls)
     window._clear_all_filters()
 
-    assert len(refresh_calls) - before == 1  # 单次刷新（批次复位不二次触发查询）
-    assert combo.currentIndex() == 0  # 批次复位
-    assert window._library_run_filter_id is None
+    assert len(refresh_calls) == 1  # 单次刷新（批次复位不二次触发查询）
+    assert bar._roster_batch_combo.currentIndex() == 0  # 名单批次复位
+    assert bar._person_combo.currentIndex() == 0  # 人员复位＝回未锁定项
     assert window._filter_state.status_unrestricted  # 状态恢复全选（不限制）
-    assert bar._person_combo.currentIndex() == -1  # 人员复位
+    assert bar._time_mode_combo.currentIndex() == 0  # 时间回全部时间
+    assert not bar._from_label.isVisible() and not bar._from_edit.isVisible()
+    assert not bar._to_label.isVisible() and not bar._to_edit.isVisible()
+    assert combo.currentIndex() == 0  # 识别批次复位
+    assert window._library_run_filter_id is None
     assert window._filter_state.has_axis_constraints is False
     assert window._photo_list_model.rowCount() == 1  # 显示完整照片库
     assert bar.summary_text == text.FILTER_SUMMARY_NONE  # 摘要同步更新（批次段已移除）
+    assert bar.result_count == 1  # 结果数同步刷新
 
 
 def test_summary_distinguishes_modes_and_carries_batch(library, monkeypatch) -> None:
@@ -790,19 +986,19 @@ def test_zero_status_counts_keep_axes(library, monkeypatch) -> None:
     window._refresh_workspace_state()
     seen: list[object] = []
 
-    def search(criteria):
-        seen.append(criteria)
-        return []
+    def count(criteria, *, recognition_run_id=None):
+        seen.append((criteria, recognition_run_id))
+        return {"pending": 0, "approved": 0, "rejected": 0, "unmatched": 0}
 
-    monkeypatch.setattr(window._photo_list_controller, "search_photos", search)
+    monkeypatch.setattr(window._photo_list_controller, "status_counts", count)
     bar = window._filter_bar
     person = _make_person("Alice")
     bar.set_persons([person])
-    bar._person_combo.setCurrentIndex(0)
+    bar._person_combo.setCurrentIndex(1)  # 锁定 Alice（0＝未锁定项）
     _uncheck_all_statuses(window)
-    seen.clear()  # 排除模式/勾选切换触发的刷新查询，只看直接调用
+    seen.clear()  # 排除模式/勾选切换触发的聚合计数，只看直接调用
 
     window._update_status_counts()
 
-    assert len(seen) == 4
-    assert all(criteria.person_id == person.id for criteria in seen)  # 轴条件保留
+    assert len(seen) == 1
+    assert seen[0][0].person_id == person.id  # 零勾选仍保留人员轴

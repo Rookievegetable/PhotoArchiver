@@ -45,3 +45,7 @@ class ListPersonsService:
         persons = self._person_repository.list_all()
         logger.info("ListPersonsService: {} person(s) available for filtering", len(persons))
         return persons
+
+    def count_all(self) -> int:
+        """Return the full-roster count without hydrating the person list."""
+        return self._person_repository.count_all()

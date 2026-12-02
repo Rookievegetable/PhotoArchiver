@@ -2,7 +2,7 @@
 
 验证补全链路的数据流：输入 → 补全列表按智能排名刷新；补全激活 → 落到
 对应人员并发出筛选状态（2.9.24：``filter_changed`` 持 :class:`FilterState`）；
-输入过程本身不改变筛选；清除复位占位态。
+输入过程本身不改变筛选；清除复位「全部人员（未锁定）」项（2.9.26 语义）。
 """
 
 import pytest
@@ -11,6 +11,7 @@ pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
 from photo_archiver.domain import Person
+from photo_archiver.presentation import ui_text as text
 from photo_archiver.presentation.views.filter_bar import FilterBar
 
 
@@ -46,7 +47,9 @@ def test_typing_alone_does_not_change_criteria(qtbot) -> None:
 
     bar._person_combo.lineEdit().setText("Ali")
 
-    assert bar._person_combo.currentIndex() == -1  # 未选中 = 占位态
+    # 2.9.26：未选中＝停在「全部人员（未锁定）」项（0），非占位 -1。
+    assert bar._person_combo.currentIndex() == 0
+    assert bar._person_combo.currentData() is None
     # 只有无约束的复位发过"无筛选"状态（全部状态模式、无轴约束）。
     assert all(
         e.status_unrestricted and not e.has_axis_constraints
@@ -70,13 +73,14 @@ def test_clear_resets_search_text_and_selection(qtbot) -> None:
     bar, emissions = _make_bar(qtbot)
     bar.set_persons([_make_person("Alice"), _make_person("Bob")])
     bar._person_combo.lineEdit().setText("Ali")
-    bar._person_combo.setCurrentIndex(0)
+    bar._person_combo.setCurrentIndex(1)  # 锁定 Alice（0＝未锁定项）
     emissions.clear()
 
     bar.clear()
 
-    assert bar._person_combo.lineEdit().text() == ""
-    assert bar._person_combo.currentIndex() == -1
+    # 2.9.26：复位＝回「全部人员（未锁定）」项；可编辑框镜像该项文本。
+    assert bar._person_combo.lineEdit().text() == text.FILTER_PERSON_UNLOCKED
+    assert bar._person_combo.currentIndex() == 0
     assert bar._person_combo.placeholderText() == "全部人员"
     assert emissions[-1].person_id is None
     assert emissions[-1].status_unrestricted

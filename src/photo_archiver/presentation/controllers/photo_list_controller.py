@@ -6,6 +6,7 @@ Step 7 ThumbnailCache 已就绪（resolve + is_stale），本 controller 持它�
 未命中时调 PillowThumbnailGenerator + 异步 dispatch。
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -20,6 +21,7 @@ from photo_archiver.domain import (
     PhotoRepository,
     PhotoSearchCriteria,
     RecognitionRepository,
+    UnmatchedSentinel,
 )
 
 if TYPE_CHECKING:
@@ -136,7 +138,7 @@ class PhotoListController(QObject):
         往返），照片墙每次刷新共 2 次查询。两个仓库均未注入（CLI/CI 装配）
         时返回空映射——模型侧无角标。
         """
-        if self._recognition_repository is None:
+        if self._recognition_repository is None or not photo_ids:
             return {}
         ids = list(photo_ids)
         first_results = self._recognition_repository.list_first_by_photo_ids(ids)
@@ -165,20 +167,52 @@ class PhotoListController(QObject):
             badges[photo_id] = label
         return badges
 
-    def search_photos(self, criteria: PhotoSearchCriteria) -> list[Photo]:
-        """Return photos matching the supplied search criteria.
+    def search_photos(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        statuses: Sequence[MatchStatus | UnmatchedSentinel] | None = None,
+        recognition_run_id: UUID | None = None,
+    ) -> list[Photo]:
+        """Return photos matching the supplied axes and optional state set.
 
-        Delegates to ``SearchPhotosService`` when wired (B2 filtering path);
-        raises NotImplementedError when the service was not injected (CLI/CI
-        paths that don't need filtering). The query is synchronous — fast SQL
-        push-down per the dual-strategy decision, no Worker submission.
+        Multi-state filtering remains one Application/Repository call. The
+        query is synchronous until the representative-data timing gate proves
+        that moving SQLite reads off the UI thread is necessary.
         """
         if self._search_service is None:
             raise NotImplementedError(
                 "search_photos requires a SearchPhotosService to be wired at construction; "
                 "this controller instance was built without one (CLI/CI path).",
             )
-        return self._search_service.execute(criteria)
+        return self._search_service.execute(
+            criteria,
+            statuses=statuses,
+            recognition_run_id=recognition_run_id,
+        )
+
+    def count_photos(self) -> int:
+        """Return the full-library count without hydrating every photo."""
+        if self._search_service is None:
+            return self._photo_repository.count_all()
+        return self._search_service.count_all()
+
+    def status_counts(
+        self,
+        criteria: PhotoSearchCriteria,
+        *,
+        recognition_run_id: UUID | None = None,
+    ) -> dict[str, int]:
+        """Return the four state counts under shared person/date/run axes."""
+        if self._search_service is None:
+            return self._photo_repository.count_by_status(
+                criteria,
+                recognition_run_id=recognition_run_id,
+            )
+        return self._search_service.count_by_status(
+            criteria,
+            recognition_run_id=recognition_run_id,
+        )
 
     def load_thumbnail(self, photo_id: UUID, source_path: Path) -> None:
         """Load a thumbnail for one photo, emitting thumbnail_loaded when ready.
@@ -188,13 +222,13 @@ class PhotoListController(QObject):
         call for the same photo while the Job is already running is a no-op
         rather than a second racing Job.
         """
+        if photo_id in self._in_flight:
+            return  # already dispatched; avoid even repeating cache/file probes
+
         resolved = self._thumbnail_cache.resolve(source_path, _DEFAULT_THUMBNAIL_SIZE)
         if resolved is not None and not self._thumbnail_cache.is_stale(source_path, resolved):
             self.thumbnail_loaded.emit(photo_id, resolved)
             return
-
-        if photo_id in self._in_flight:
-            return  # already dispatched; the in-flight Job will emit when done
 
         self._in_flight.add(photo_id)
         QThreadPool.globalInstance().start(_ThumbnailJob(self, photo_id, source_path))

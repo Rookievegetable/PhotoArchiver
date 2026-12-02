@@ -20,9 +20,10 @@ from photo_archiver.application.dtos.cluster_results import (
     ApprovedClusterView,
 )
 from photo_archiver.application.dtos.export import ExportScope
+from photo_archiver.application.dtos.people_admin import PeopleRoster
 from photo_archiver.application.dtos.import_draft import ImportDraft
 from photo_archiver.application.dtos.workspace import ModelAvailability, WorkspaceStatus
-from photo_archiver.domain import RecognitionRun
+from photo_archiver.domain import MatchStatus, RecognitionRun
 from photo_archiver.domain.entities import ImportBatch, ImportDraftRow
 from photo_archiver.infrastructure.config import AppSettings
 from photo_archiver.presentation.ui_text import STATUS_CANCELLING, TASK_LABELS
@@ -332,21 +333,27 @@ def test_terminal_refresh_keeps_latest_criteria_and_partial_results(
     search = Mock(return_value=[])
     all_photos = Mock(return_value=[])
     catalog = Mock(return_value=[])
+    roster = Mock(return_value=PeopleRoster(people=(), batches=()))
     monkeypatch.setattr(window._photo_list_controller, "search_photos", search)
     monkeypatch.setattr(window._photo_list_controller, "list_photos", all_photos)
     monkeypatch.setattr(window._context.services.list_persons, "execute", catalog)
+    monkeypatch.setattr(window._context.services.manage_people, "roster", roster)
     event = {"completed": TaskCompleted("import_people"),
              "failed": TaskFailed("import_people", ValueError("partial")),
              "cancelled": TaskCancelled("import_people")}[kind]
     getattr(runnable.signals, kind).emit(event)
-    # 首次调用 = 列表刷新（criteria 快照）；其后 4 次 = 状态计数回填
-    # （参考图 M8：状态复选框带计数，DEC-06 按图推翻——逐状态 push-down 查询）。
-    assert search.call_args_list[0] == call(expected_criteria)
-    assert search.call_count == 5
-    # 1 次 = 页头全库统计回填（参考图 M2：共 N 张照片 · M 人；只读 list_all）。
-    all_photos.assert_called_once()
-    # 2 次 = 筛选人员轴刷新 + 页头人员统计（均为只读 list_persons）。
-    assert catalog.call_count == 2
+    # 唯一一次墙面搜索沿用最新状态；四态计数走独立聚合接口，不再追加
+    # 四次照片搜索，页头统计也不再经 list_all/list_persons 水合实体。
+    assert search.call_args_list[0] == call(
+        state.axes,
+        statuses=(MatchStatus.PENDING,),
+        recognition_run_id=None,
+    )
+    assert search.call_count == 1
+    all_photos.assert_not_called()
+    # roster 2 次 = 筛选轴重填 + 人员页随刷新自读名单；人员统计走 COUNT。
+    assert catalog.call_count == 0
+    assert roster.call_count == 2
     assert window._current_criteria == expected_criteria
 
 
